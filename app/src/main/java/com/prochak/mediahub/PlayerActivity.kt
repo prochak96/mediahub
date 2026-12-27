@@ -21,6 +21,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -64,7 +65,11 @@ class PlayerActivity : Activity() {
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent("MediaHub/0.1")
         val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
-        player = ExoPlayer.Builder(this).setMediaSourceFactory(sources).build().also { p ->
+        // the device's own decoders and passthrough come first; FFmpeg only fills gaps
+        val renderers = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(sources).build().also { p ->
             view.player = p
             p.addAnalyticsListener(object : AnalyticsListener {
                 override fun onVideoDecoderInitialized(
@@ -144,6 +149,10 @@ class PlayerActivity : Activity() {
             } ?: "-"))
             appendLine("Range: " + range(video))
             appendLine("Decoder: $videoDecoder")
+            val name = videoDecoder.lowercase()
+            if (range(video).startsWith("Dolby Vision") && videoDecoder != "-" &&
+                listOf("dv", "dolby").none { it in name }
+            ) appendLine("Note: no Dolby Vision decoder in use, showing the base layer only")
             appendLine("AUDIO  " + (audio?.let {
                 "${it.sampleMimeType}  ${it.channelCount} ch  ${it.language ?: ""}"
             } ?: "-"))
