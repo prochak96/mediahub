@@ -13,13 +13,19 @@
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:windowSoftInputMode="stateHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".BrowseActivity" />
+        <activity android:name=".StreamsActivity" />
+        <activity android:name=".SettingsActivity" />
+        <activity android:name=".LinkActivity" />
 
         <!-- also offered as an external player by other apps -->
         <activity

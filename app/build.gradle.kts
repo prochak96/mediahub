@@ -13,6 +13,11 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.$versionCode"
     }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("signing/debug.keystore")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -28,4 +33,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3")
     // software audio decoding for devices without Dolby or DTS decoders
     implementation("io.put:media3-ffmpeg-decoder:$media3+2")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

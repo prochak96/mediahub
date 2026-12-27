@@ -2,19 +2,21 @@
 
 A media app for Google TV.
 
-## Stage 1: playback test
+## What it does
 
-Plays a stream link with ExoPlayer and shows which video and audio formats and
-decoders are in use. Up (or Menu) shows and hides that panel.
+- Search films and shows, with suggestions and your last five searches
+- Seasons and episodes
+- Torrentio and AIOStreams links, highest resolution first
+- Playback with ExoPlayer; Up (or Menu) shows the video and audio formats in use
 
-Ways to open a link:
-- paste it into the app
-- choose MediaHub as the external player in another app
+Add your keys under **Settings** in the app, one by one or by pasting
+`mediahub.conf`. MediaHub can also be chosen as the external player in other apps.
 
 ## Install
 
 Every push builds an APK and attaches it to a pre-release under **Releases**.
-Download `mediahub.apk` and sideload it. These are debug builds signed with a
-new key each time, so uninstall the old one before installing a newer one.
+Download `mediahub.apk` and sideload it. `signing/debug.keystore` is a test
+signing key that lets updates install over the old app: replace it before making
+this repository public.
 
 Do not commit API keys or `mediahub.conf`.

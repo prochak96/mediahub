@@ -38,6 +38,11 @@ class PlayerActivity : Activity() {
     private var error: String? = null
     private var position = 0L
 
+    companion object {
+        const val EXTRA_LANGUAGE = "language"
+        const val EXTRA_REMEMBER = "remember"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -58,7 +63,8 @@ class PlayerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         val uri = intent.data ?: return finish()
-        RecentLinks.add(this, uri.toString())
+        // only links typed in by hand are listed again
+        if (intent.getBooleanExtra(EXTRA_REMEMBER, true)) RecentLinks.add(this, uri.toString())
         error = null
 
         val http = DefaultHttpDataSource.Factory()
@@ -70,6 +76,11 @@ class PlayerActivity : Activity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(sources).build().also { p ->
+            // start on the title's original language when the file has it
+            intent.getStringExtra(EXTRA_LANGUAGE)?.let {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setPreferredAudioLanguage(it).build()
+            }
             view.player = p
             p.addAnalyticsListener(object : AnalyticsListener {
                 override fun onVideoDecoderInitialized(

@@ -4,4 +4,5 @@ local.properties
 *.apk
 *.jks
 *.keystore
+!signing/debug.keystore
 mediahub.conf
