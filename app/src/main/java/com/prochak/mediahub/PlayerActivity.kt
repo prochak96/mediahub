@@ -47,7 +47,8 @@ class PlayerActivity : Activity(), PlayerActions {
     private lateinit var controls: PlayerControls
     private var ticks = 0
     private lateinit var cast: XRayPanel
-    private var resumeAfterCast = false
+    /** The video and everything over it, which makes room for X-Ray. */
+    private lateinit var stage: FrameLayout
     /** Subtitles are chosen once for each file, when its tracks are known. */
     private var subtitlesChosen = false
     private var subtitleJob = 0
@@ -57,8 +58,7 @@ class PlayerActivity : Activity(), PlayerActions {
     private val ticker = object : Runnable {
         override fun run() {
             player?.let {
-                // nothing may pop up, or take the remote, while X-Ray is open
-                if (!cast.isOpen) extras.tick(it)
+                extras.tick(it)
                 draw()
                 // keep the place now and then, in case the app is closed abruptly
                 if (++ticks % 20 == 0) remember()
@@ -87,19 +87,16 @@ class PlayerActivity : Activity(), PlayerActions {
             setPadding(24, 16, 24, 16)
         }
         info.visibility = View.GONE
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            addView(view)
-        }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        stage = FrameLayout(this).apply { addView(view) }
+        root.addView(stage, FrameLayout.LayoutParams(-1, -1))
         controls = PlayerControls(this, this)
-        root.addView(controls)
+        stage.addView(controls)
         setContentView(root)
-        extras = PlayerExtras(this, view, root, controls, { remember() }) { startNext() }
+        extras = PlayerExtras(this, view, stage, controls, { remember() }) { startNext() }
         cast = XRayPanel(this) { closeCast() }
-        val narrow = resources.configuration.screenWidthDp < 500
-        val panelWidth = if (narrow) -1 else (380 * resources.displayMetrics.density).toInt()
-        root.addView(cast, FrameLayout.LayoutParams(panelWidth, -1, Gravity.END))
-        root.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        root.addView(cast)
+        stage.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         view.setOnClickListener { controls.show() }
     }
 
@@ -183,7 +180,7 @@ class PlayerActivity : Activity(), PlayerActions {
         subtitleJob++
         handler.removeCallbacks(ticker)
         // left open, it would still be there over a restarted player
-        cast.close()
+        hideCast()
         remember()
         player?.let { position = it.currentPosition; it.release() }
         player = null
@@ -192,7 +189,7 @@ class PlayerActivity : Activity(), PlayerActions {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         remember()
-        cast.close()
+        hideCast()
         setIntent(intent)
         position = 0
         extras.reset()
@@ -223,6 +220,8 @@ class PlayerActivity : Activity(), PlayerActions {
         p.prepare()
         p.playWhenReady = true
         names()
+        // the panel follows on to the new episode
+        if (cast.isOpen) cast.open(true, titleId, season, episode)
     }
 
     // ------------------------------------------------------------- subtitles
@@ -457,19 +456,38 @@ class PlayerActivity : Activity(), PlayerActions {
         }
     }
 
-    /** Pauses and lists who is in this; playback carries on when it is closed. */
+    /** Lists who is in this, beside the picture, which carries on playing. */
     override fun xray() {
         if (titleId == 0) return
-        resumeAfterCast = player?.playWhenReady == true
-        player?.playWhenReady = false
         controls.hide()
+        extras.panelOpen = true
         cast.open(season >= 0, titleId, season, episode)
+        dockCast()
     }
 
-    private fun closeCast(resume: Boolean = resumeAfterCast) {
-        if (!cast.isOpen) return
+    private fun dockCast() {
+        val screen = window.decorView
+        val width = if (screen.width > 0) screen.width else resources.displayMetrics.widthPixels
+        val height = if (screen.height > 0) screen.height else resources.displayMetrics.heightPixels
+        cast.dock(stage, width, height)
+    }
+
+    /** Takes the panel away and gives the picture the whole screen again. */
+    private fun hideCast() {
         cast.close()
-        if (resume) player?.playWhenReady = true
+        extras.panelOpen = false
+        dockCast()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // once the screen has its new size
+        window.decorView.post { dockCast() }
+    }
+
+    private fun closeCast() {
+        if (!cast.isOpen) return
+        hideCast()
         controls.show()
     }
 
@@ -494,7 +512,12 @@ class PlayerActivity : Activity(), PlayerActions {
         if (cast.isOpen) {
             when (key) {
                 KeyEvent.KEYCODE_BACK -> if (event.action == KeyEvent.ACTION_UP && !cast.back()) closeCast()
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) closeCast(resume = true)
+                // the remote's playback keys still work, with the panel left open
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (down && event.repeatCount == 0) playPause()
+                KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) player?.playWhenReady = true
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> if (down) player?.playWhenReady = false
+                KeyEvent.KEYCODE_MEDIA_REWIND -> if (down) seekBy(-10_000)
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (down) seekBy(10_000)
                 else -> return super.dispatchKeyEvent(event)
             }
             return true

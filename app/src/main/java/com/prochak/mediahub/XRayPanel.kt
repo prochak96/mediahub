@@ -2,13 +2,15 @@ package com.prochak.mediahub
 
 import android.content.Context
 import android.view.FocusFinder
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
-/** The X-Ray list beside the paused picture: cast, trivia and information. */
+/** The X-Ray list beside the playing picture: cast, trivia and information. */
 class XRayPanel(context: Context, private val onClose: () -> Unit) : LinearLayout(context) {
     private val heading = Ui.text(context, "", 18f, bold = true, lines = 1)
     private val subheading = Ui.text(context, "", 12f, Ui.DIM, lines = 1)
@@ -28,6 +30,21 @@ class XRayPanel(context: Context, private val onClose: () -> Unit) : LinearLayou
     private var person: Person? = null
 
     val isOpen: Boolean get() = visibility == View.VISIBLE
+
+    /**
+     * Shares the screen with the player: beside it when wider than tall, else under it.
+     * `stage` holds the video and everything drawn over it, and takes what is left.
+     */
+    fun dock(stage: View, width: Int, height: Int) {
+        val wide = width >= height
+        val across = if (wide) minOf(Ui.dp(context, 380), width * 2 / 5) else -1
+        val down = if (wide) -1 else height * 3 / 5
+        layoutParams = FrameLayout.LayoutParams(across, down, if (wide) Gravity.END else Gravity.BOTTOM)
+        stage.layoutParams = FrameLayout.LayoutParams(-1, -1).apply {
+            rightMargin = if (isOpen && wide) across else 0
+            bottomMargin = if (isOpen && !wide) down else 0
+        }
+    }
 
     init {
         orientation = VERTICAL

@@ -13,7 +13,7 @@ A media app for Google TV.
 - Subtitles: English by default, your choice remembered per film or episode,
   and a download from OpenSubtitles when a file has none
 - Next episode shows a card first, so nothing changes until you choose
-- X-Ray in the player: cast with character names, actor pages, trivia from
+- X-Ray in the player, beside the video while it keeps playing: cast with character names, actor pages, trivia from
   Wikipedia and details. It lists everyone credited; there is no face scanning
 - IMDb and Rotten Tomatoes ratings (TMDB's when there is no IMDb rating), and
   IMDb episode ratings

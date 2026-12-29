@@ -198,6 +198,32 @@ class ScreensTest {
         }
     }
 
+    /** The panel open over the player: the controls must fit in what is left. */
+    @Test fun xrayDocked() {
+        for ((device, qualifiers) in listOf("tv" to TV, "phone" to "w891dp-h411dp-land-xhdpi", "upright" to PHONE)) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = controller.get()
+            val root = FrameLayout(activity).apply { setBackgroundColor(Color.BLACK) }
+            val stage = FrameLayout(activity).apply { setBackgroundColor(0xFF2A3040.toInt()) }
+            val controls = PlayerControls(activity, nothing)
+            val panel = XRayPanel(activity) {}
+            stage.addView(controls)
+            root.addView(stage)
+            root.addView(panel)
+            activity.setContentView(root)
+            panel.open(false, 2, -1, -1)
+            val size = activity.resources.displayMetrics
+            panel.dock(stage, size.widthPixels, size.heightPixels)
+            controls.names("Harbour Lights", "2019", episode = false, known = true)
+            controls.show()
+            controls.update(900_000, 2_800_000, 1_200_000, isPlaying = true, buffering = false, segments = emptyList())
+            settle()
+            save(activity, "14-xray-docked-$device")
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun nextEpisodeCard() {
         for ((device, qualifiers) in listOf("tv" to TV, "phone" to "w891dp-h411dp-land-xhdpi")) {
             RuntimeEnvironment.setQualifiers(qualifiers)

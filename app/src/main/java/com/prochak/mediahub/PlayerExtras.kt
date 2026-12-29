@@ -29,6 +29,8 @@ class PlayerExtras(
 
     var segments: List<Segment> = emptyList()
         private set
+    /** While a side panel has the remote, nothing here may take it. */
+    var panelOpen = false
     private var asked = false
     private var next: Next? = null
     private var stream: Stream? = null
@@ -171,14 +173,14 @@ class PlayerExtras(
         val appearing = box.visibility != View.VISIBLE
         box.visibility = View.VISIBLE
         // take the remote's OK press, unless the playback controls are in use
-        if (appearing && !controls.visible) focus.requestFocus()
+        if (appearing && !controls.visible && !panelOpen) focus.requestFocus()
     }
 
     private fun hide(box: View) {
         if (box.visibility != View.VISIBLE) return
         val had = box.hasFocus()
         box.visibility = View.GONE
-        if (had) view.requestFocus()
+        if (had && !panelOpen) view.requestFocus()
     }
 
     private val focused: Boolean get() = skip.hasFocus() || card.hasFocus()
