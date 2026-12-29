@@ -9,9 +9,9 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 
@@ -23,32 +23,47 @@ import androidx.media3.ui.PlayerView
 class PlayerExtras(
     private val activity: Activity, private val view: PlayerView, root: FrameLayout,
     private val controls: PlayerControls, private val beforeNext: () -> Unit,
+    private val startNext: () -> Unit,
 ) {
-    private class Next(val season: Int, val episode: Episode, val stream: Stream)
+    private class Next(val season: Int, val episode: Episode)
 
     var segments: List<Segment> = emptyList()
         private set
     private var asked = false
     private var next: Next? = null
+    private var stream: Stream? = null
     private var looked = false
+    /** The Next episode button was pressed: the card stays until answered. */
+    private var asking = false
+    /** Play was pressed before a link had been found. */
     private var wanted = false
+    private var due = false
     private var dismissedCard = false
     private var hidden: Segment? = null
     private val skipped = HashSet<Segment>()
     private var generation = 0
 
     private val skip = Ui.pill(activity, "Skip") { skipCurrent() }
-    private val playNow = Ui.pill(activity, "▶  Play now", primary = true) { playNext() }
-    private val cancel = Ui.pill(activity, "Don't play") { dismiss() }
+    private val playNow = Ui.pill(activity, "▶  Play", primary = true) { choosePlay() }
+    private val cancel = Ui.pill(activity, "Cancel") { dismiss() }
+    private val countdown = Ui.text(activity, "", 12f, Ui.DIM, bold = true, lines = 1)
     private val upNext = Ui.text(activity, "", 15f, bold = true, lines = 2)
+    private val thumbnail = ImageView(activity).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = Ui.shape(activity, Ui.SURFACE_2, 10)
+        Ui.rounded(this, 10)
+    }
     private val card = Ui.column(activity).apply {
         background = Ui.shape(activity, 0xF2161A23.toInt(), 16)
-        setPadding(Ui.dp(activity, 20), Ui.dp(activity, 16), Ui.dp(activity, 20), Ui.dp(activity, 16))
-        addView(upNext, LinearLayout.LayoutParams(Ui.dp(activity, 280), -2))
+        val pad = Ui.dp(activity, 14)
+        setPadding(pad, pad, pad, pad)
+        addView(thumbnail, LinearLayout.LayoutParams(Ui.dp(activity, 260), Ui.dp(activity, 146)))
+        addView(countdown, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(activity, 10) })
+        addView(upNext, LinearLayout.LayoutParams(Ui.dp(activity, 260), -2).apply { topMargin = Ui.dp(activity, 4) })
         addView(Ui.line(activity).apply {
             addView(Ui.space(activity, playNow, end = 10))
             addView(cancel)
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(activity, 14) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(activity, 12) })
     }
 
     private val intent: Intent get() = activity.intent
@@ -58,7 +73,7 @@ class PlayerExtras(
 
     init {
         fun corner() = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(Ui.dp(activity, 32), Ui.dp(activity, 32), Ui.side(activity), Ui.dp(activity, 130))
+            setMargins(Ui.dp(activity, 32), Ui.dp(activity, 12), Ui.side(activity), Ui.dp(activity, 40))
         }
         root.addView(skip, corner())
         root.addView(card, corner())
@@ -79,8 +94,11 @@ class PlayerExtras(
         segments = emptyList()
         asked = false
         next = null
+        stream = null
         looked = false
+        asking = false
         wanted = false
+        due = false
         dismissedCard = false
         hidden = null
         skipped.clear()
@@ -118,14 +136,14 @@ class PlayerExtras(
         if (autonext && !looked && position > minOf(duration * 7 / 10, at - 120_000)) findNext()
 
         val ready = next
-        val due = autonext && ready != null && !dismissedCard && duration > 60_000 && position >= at
+        due = autonext && ready != null && stream != null && !dismissedCard && duration > 60_000 && position >= at
+        if (asking && ready != null) {
+            showCard("Next episode", ready)
+            return
+        }
         if (due) {
             val left = ((duration - position) / 1000).coerceAtLeast(0)
-            upNext.text = "Up next in ${left}s\nS%02dE%02d · %s".format(
-                ready!!.season, ready.episode.number, ready.episode.name,
-            )
-            hide(skip)
-            show(card, playNow)
+            showCard("Up next in ${left}s", ready!!)
             if (player.playbackState == Player.STATE_ENDED) playNext()
             return
         }
@@ -137,6 +155,16 @@ class PlayerExtras(
         } else {
             hide(skip)
         }
+    }
+
+    private fun showCard(heading: String, ready: Next) {
+        countdown.text = if (wanted) "Finding a link…" else heading
+        val words = "S%02dE%02d · %s".format(ready.season, ready.episode.number, ready.episode.name)
+        if (upNext.text.toString() != words) upNext.text = words
+        val picture = ready.episode.still ?: intent.getStringExtra("backdrop")
+        if (thumbnail.tag != picture?.let { "w500$it" }) Ui.load(thumbnail, picture, "w500")
+        hide(skip)
+        show(card, playNow)
     }
 
     private fun show(box: View, focus: View) {
@@ -168,7 +196,10 @@ class PlayerExtras(
     /** Back closes the card or button first. */
     fun dismiss(): Boolean {
         if (card.visibility == View.VISIBLE) {
-            dismissedCard = true
+            // cancelling the automatic card stops the countdown for this episode
+            if (due) dismissedCard = true
+            asking = false
+            wanted = false
             hide(card)
             return true
         }
@@ -185,19 +216,42 @@ class PlayerExtras(
         val current = segments.firstOrNull { it.contains(player.currentPosition) } ?: return
         hide(skip)
         // skipping the closing credits goes straight to the next episode, if there is one
-        if (current.kind == "credits" && next != null && Settings.on(activity, "autonext") &&
+        if (current.kind == "credits" && stream != null && !dismissedCard && Settings.on(activity, "autonext") &&
             (current.end == null || current.end > player.duration - 30_000)
         ) playNext() else skipTo(player, current)
     }
 
     private fun skipTo(player: Player, segment: Segment) = player.seekTo(segment.end ?: player.duration)
 
+    private fun toast(message: String) =
+        android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
+
+    /** Which episode comes next, then a link for it. */
     private fun findNext() {
         looked = true
         val mine = generation
         val show = id
         val s = season ?: return
         val e = episode ?: return
+        Api.load({ Api.nextEpisode(activity, show, s, e) }) { reply ->
+            if (mine != generation) return@load
+            val found = reply.getOrNull()
+            if (found == null) {
+                if (asking) toast(if (reply.isSuccess) "There is no next episode yet" else "Could not look up the next episode")
+                asking = false
+                looked = false
+                return@load
+            }
+            val ready = Next(found.first, found.second)
+            next = ready
+            if (asking) showAsked(ready)
+            findStream(ready)
+        }
+    }
+
+    private fun findStream(ready: Next) {
+        val mine = generation
+        val show = id
         val name = intent.getStringExtra("name") ?: ""
         val language = intent.getStringExtra("language") ?: "en"
         val source = intent.getIntExtra("source", 0)
@@ -205,50 +259,65 @@ class PlayerExtras(
         val file = intent.getStringExtra("file") ?: ""
         val screen = Ui.screen(activity)
         Api.load({
-            Api.nextEpisode(activity, show, s, e)?.let { (season, episode) ->
-                val stream = Streams.streamId(Api.imdbId(activity, true, show), season, episode.number)
-                // the same add-on as the one playing now
-                val found = if (source == 1) Api.aioStreams(activity, "series", stream)
-                else Api.torrentio(activity, "series", stream)
-                Playback.closest(Streams.collect(found, language, name, screen), url, file)
-                    ?.let { Next(season, episode, it) }
-            }
+            val wantedId = Streams.streamId(Api.imdbId(activity, true, show), ready.season, ready.episode.number)
+            // the same add-on as the one playing now
+            val found = if (source == 1) Api.aioStreams(activity, "series", wantedId)
+            else Api.torrentio(activity, "series", wantedId)
+            Playback.closest(Streams.collect(found, language, name, screen), url, file)
         }) {
             if (mine != generation) return@load
-            next = it.getOrNull()
-            if (wanted) {
-                wanted = false
-                if (next != null) playNext()
-                else {
-                    looked = false
-                    android.widget.Toast.makeText(activity, "No cached link for a next episode", android.widget.Toast.LENGTH_LONG).show()
-                }
+            stream = it.getOrNull()
+            if (wanted && stream != null) playNext()
+            else if (wanted) {
+                toast("No cached link for the next episode")
+                dismiss()
             }
+            // with no link there is nothing to offer automatically
         }
     }
 
-    /** From the Next episode button: looks the episode up first if need be. */
+    private fun showAsked(ready: Next) {
+        showCard("Next episode", ready)
+        controls.hide()
+        playNow.requestFocus()
+    }
+
+    /** From the Next episode button: shows which episode it is, and waits for an answer. */
     fun nextNow() {
-        if (next != null) return playNext()
+        asking = true
+        dismissedCard = false
+        val ready = next
+        if (ready != null) {
+            showAsked(ready)
+            // an earlier search may have failed
+            if (stream == null) findStream(ready)
+        } else {
+            toast("Finding the next episode…")
+            if (!looked) findNext()
+        }
+    }
+
+    private fun choosePlay() {
+        if (stream != null) return playNext()
         wanted = true
-        if (!looked) findNext()
-        android.widget.Toast.makeText(activity, "Finding the next episode…", android.widget.Toast.LENGTH_SHORT).show()
+        countdown.text = "Finding a link…"
+        next?.let { findStream(it) }
     }
 
     private fun playNext() {
         val ready = next ?: return
-        val player = view.player ?: return
+        val link = stream ?: return
+        view.player ?: return
+        // saves the place in this episode, before the details change
         beforeNext()
-        intent.data = Uri.parse(ready.stream.url)
+        intent.data = Uri.parse(link.url)
         intent.putExtra("season", ready.season)
             .putExtra("episode", ready.episode.number)
             .putExtra("episodeName", ready.episode.name)
             .putExtra("episodeRating", ready.episode.rating)
-            .putExtra("file", ready.stream.file)
+            .putExtra("file", link.file)
         reset()
-        player.setMediaItem(MediaItem.fromUri(ready.stream.url))
-        player.prepare()
-        player.playWhenReady = true
+        startNext()
     }
 
     fun openSimilar() {

@@ -164,9 +164,11 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
 
     private val icon = PlayIcon(Ui.dp(context, 26))
     private val play = round(64) { actions.playPause() }
-    private val next: TextView
-    private val similar: TextView
-    private val xray: TextView
+    private val next: View
+    private val similar: View
+    private val xray: View
+    /** Says what the icon under the remote does. */
+    private val caption = Ui.text(context, "", 12f, Ui.DIM, lines = 1)
 
     private val panel = Ui.column(context)
     private var panelOpener: View? = null
@@ -185,7 +187,8 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
 
         val top = Ui.line(context)
         top.setPadding(side, Ui.dp(context, 24), side, 0)
-        top.addView(Ui.pill(context, "‹  Back") { actions.back() })
+        top.addView(iconButton(R.drawable.ic_back, "Back") { actions.back() },
+            LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48)))
         val names = Ui.column(context)
         names.addView(heading)
         names.addView(Ui.space(context, subheading, top = 4))
@@ -223,23 +226,26 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
         bottom.addView(times)
         val buttons = Ui.line(context)
         buttons.setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 4))
-        fun button(label: String, action: () -> Unit): TextView {
-            lateinit var view: TextView
-            view = Ui.pill(context, label) {
+        fun button(icon: Int, label: String, action: () -> Unit): View {
+            lateinit var view: View
+            view = iconButton(icon, label) {
                 panelOpener = view
                 action()
             }
-            buttons.addView(Ui.space(context, view, end = 10))
+            buttons.addView(view, LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48)).apply {
+                marginEnd = Ui.dp(context, 10)
+            })
             return view
         }
-        xray = button("X-Ray") { actions.xray() }
-        button("Audio") { actions.audio() }
-        button("Subtitles") { actions.subtitles() }
-        button("Speed") { actions.speed() }
-        button("Picture") { actions.picture() }
-        next = button("Next episode  ›") { actions.nextEpisode() }
-        similar = button("More like this") { actions.similar() }
-        button("Info") { actions.info() }
+        xray = button(R.drawable.ic_xray, "X-Ray") { actions.xray() }
+        button(R.drawable.ic_audio, "Audio") { actions.audio() }
+        button(R.drawable.ic_subtitles, "Subtitles") { actions.subtitles() }
+        button(R.drawable.ic_speed, "Speed") { actions.speed() }
+        button(R.drawable.ic_picture, "Picture size") { actions.picture() }
+        next = button(R.drawable.ic_next, "Next episode") { actions.nextEpisode() }
+        similar = button(R.drawable.ic_similar, "More like this") { actions.similar() }
+        button(R.drawable.ic_info, "Video and audio info") { actions.info() }
+        bottom.addView(caption.apply { setPadding(Ui.dp(context, 8), Ui.dp(context, 4), 0, 0) })
         bottom.addView(android.widget.HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             isFocusable = false
@@ -265,6 +271,30 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
         xray.visibility = View.GONE
         // a touch outside the buttons puts them away
         overlay.setOnClickListener { hide() }
+    }
+
+    private fun iconButton(icon: Int, label: String, onClick: () -> Unit) = ImageView(context).apply {
+        setImageResource(icon)
+        setColorFilter(Color.WHITE)
+        background = Ui.states(
+            Ui.shape(context, Color.WHITE, 24),
+            Ui.shape(context, 0x99242A36.toInt(), 24),
+        )
+        val pad = Ui.dp(context, 12)
+        setPadding(pad, pad, pad, pad)
+        contentDescription = label
+        // a long press names it on a phone
+        tooltipText = label
+        isFocusable = true
+        isClickable = true
+        setOnClickListener { onClick() }
+        Ui.lift(this, 1.12f)
+        val lifted = onFocusChangeListener
+        setOnFocusChangeListener { v, focused ->
+            setColorFilter(if (focused) Ui.INK else Color.WHITE)
+            if (focused) caption.text = label else if (caption.text == label) caption.text = ""
+            lifted?.onFocusChange(v, focused)
+        }
     }
 
     private fun round(size: Int, onClick: () -> Unit) = Ui.pill(context, "", onClick = onClick).apply {

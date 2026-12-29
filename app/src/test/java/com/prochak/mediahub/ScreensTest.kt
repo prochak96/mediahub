@@ -198,26 +198,49 @@ class ScreensTest {
         }
     }
 
+    @Test fun nextEpisodeCard() {
+        for ((device, qualifiers) in listOf("tv" to TV, "phone" to "w891dp-h411dp-land-xhdpi")) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            val start = Intent(RuntimeEnvironment.getApplication(), Activity::class.java)
+                .putTitle(film.copy(tv = true)).putExtra("season", 1).putExtra("episode", 2)
+                .setData(android.net.Uri.parse("https://x.test/a.mkv"))
+            val controller = Robolectric.buildActivity(Activity::class.java, start).setup()
+            val activity = controller.get()
+            val root = FrameLayout(activity).apply { setBackgroundColor(0xFF2A3040.toInt()) }
+            val view = androidx.media3.ui.PlayerView(activity).apply { useController = false }
+            val controls = PlayerControls(activity, nothing)
+            root.addView(controls)
+            activity.setContentView(root)
+            val extras = PlayerExtras(activity, view, root, controls, {}) {}
+            extras.nextNow()
+            settle()
+            save(activity, "13-next-episode-$device")
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private val nothing = object : PlayerActions {
+        override fun playPause() = Unit
+        override fun seekTo(position: Long) = Unit
+        override fun seekBy(amount: Long) = Unit
+        override fun audio() = Unit
+        override fun subtitles() = Unit
+        override fun speed() = Unit
+        override fun picture() = Unit
+        override fun nextEpisode() = Unit
+        override fun similar() = Unit
+        override fun xray() = Unit
+        override fun info() = Unit
+        override fun back() = Unit
+        override fun visibility(visible: Boolean) = Unit
+    }
+
     @Test fun playerControls() {
         for ((device, qualifiers) in listOf("tv" to TV, "phone" to "w891dp-h411dp-land-xhdpi")) {
             RuntimeEnvironment.setQualifiers(qualifiers)
             val controller = Robolectric.buildActivity(Activity::class.java).setup()
             val activity = controller.get()
-            val controls = PlayerControls(activity, object : PlayerActions {
-                override fun playPause() = Unit
-                override fun seekTo(position: Long) = Unit
-                override fun seekBy(amount: Long) = Unit
-                override fun audio() = Unit
-                override fun subtitles() = Unit
-                override fun speed() = Unit
-                override fun picture() = Unit
-                override fun nextEpisode() = Unit
-                override fun similar() = Unit
-                override fun xray() = Unit
-                override fun info() = Unit
-                override fun back() = Unit
-                override fun visibility(visible: Boolean) = Unit
-            })
+            val controls = PlayerControls(activity, nothing)
             activity.setContentView(FrameLayout(activity).apply {
                 setBackgroundColor(0xFF2A3040.toInt())
                 addView(controls)

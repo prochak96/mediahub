@@ -4,6 +4,7 @@ package com.prochak.mediahub
 
 import android.app.Activity
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +18,7 @@ import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -46,6 +48,11 @@ class PlayerActivity : Activity(), PlayerActions {
     private var ticks = 0
     private lateinit var cast: XRayPanel
     private var resumeAfterCast = false
+    /** Subtitles are chosen once for each file, when its tracks are known. */
+    private var subtitlesChosen = false
+    private var subtitleJob = 0
+    private var downloaded: SubtitleChoice? = null
+    private val tried = HashSet<Long>()
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
@@ -87,7 +94,7 @@ class PlayerActivity : Activity(), PlayerActions {
         controls = PlayerControls(this, this)
         root.addView(controls)
         setContentView(root)
-        extras = PlayerExtras(this, view, root, controls) { remember() }
+        extras = PlayerExtras(this, view, root, controls, { remember() }) { startNext() }
         cast = XRayPanel(this) { closeCast() }
         val narrow = resources.configuration.screenWidthDp < 500
         val panelWidth = if (narrow) -1 else (380 * resources.displayMetrics.density).toInt()
@@ -145,7 +152,10 @@ class PlayerActivity : Activity(), PlayerActions {
                 ) = refresh()
             })
             p.addListener(object : Player.Listener {
-                override fun onTracksChanged(tracks: Tracks) = refresh()
+                override fun onTracksChanged(tracks: Tracks) {
+                    chooseSubtitles(tracks)
+                    refresh()
+                }
                 override fun onPlayerError(e: PlaybackException) {
                     // the code name only: messages can include the link
                     error = e.errorCodeName
@@ -158,7 +168,7 @@ class PlayerActivity : Activity(), PlayerActions {
                 Library.progress(this, intent.title().copy(tv = season >= 0), season, episode)
                     ?.takeIf { it.started }?.let { position = it.position }
             }
-            p.setMediaItem(MediaItem.fromUri(uri), position)
+            p.setMediaItem(mediaItem(), position)
             p.playWhenReady = true
             p.prepare()
         }
@@ -170,6 +180,7 @@ class PlayerActivity : Activity(), PlayerActions {
 
     override fun onStop() {
         super.onStop()
+        subtitleJob++
         handler.removeCallbacks(ticker)
         // left open, it would still be there over a restarted player
         cast.close()
@@ -198,6 +209,125 @@ class PlayerActivity : Activity(), PlayerActions {
         else intent.title().year
         controls.names(title, detail, episode >= 0, known)
     }
+
+    /** The next episode, in the same player. */
+    private fun startNext() {
+        val p = player ?: return
+        val saved = Library.progress(this, intent.title().copy(tv = true), season, episode)
+        position = saved?.takeIf { it.started }?.position ?: 0
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        p.setMediaItem(mediaItem(), position)
+        p.prepare()
+        p.playWhenReady = true
+        names()
+    }
+
+    // ------------------------------------------------------------- subtitles
+
+    private val videoName get() = intent.getStringExtra("file") ?: intent.data?.lastPathSegment ?: ""
+
+    private val subtitleKey get() =
+        if (titleId != 0) "$titleId:$season:$episode" else "file:$videoName"
+
+    /** The file being played, with any subtitles downloaded for it before. */
+    private fun mediaItem(): MediaItem {
+        subtitleJob++
+        subtitlesChosen = false
+        tried.clear()
+        val saved = SubtitleMemory.get(this, subtitleKey)
+        // timing only holds for the release the subtitles were fetched for
+        downloaded = saved?.takeIf { it.path != null && it.video == videoName && java.io.File(it.path).exists() }
+        return build()
+    }
+
+    private fun build(): MediaItem {
+        val item = MediaItem.Builder().setUri(intent.data)
+        downloaded?.let { d ->
+            item.setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(java.io.File(d.path!!)))
+                        .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                        .setLanguage(d.language)
+                        .setLabel(Subtitles.LABEL + " " + Subtitles.languageName(d.language))
+                        .build(),
+                ),
+            )
+        }
+        return item.build()
+    }
+
+    private fun describe(track: Pair<Tracks.Group, Int>): SubtitleTrack {
+        val f = track.first.getTrackFormat(track.second)
+        return SubtitleTrack(f.language, f.label, f.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
+    }
+
+    private fun showSubtitles(off: Boolean) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, off).build()
+    }
+
+    /** What was picked for this file before; else what the file has; else a download. */
+    private fun chooseSubtitles(tracks: Tracks) {
+        if (subtitlesChosen || tracks.groups.isEmpty()) return
+        subtitlesChosen = true
+        val list = tracks(C.TRACK_TYPE_TEXT)
+        val found = list.map { describe(it) }
+        fun select(index: Int) {
+            showSubtitles(off = false)
+            pickTrack(C.TRACK_TYPE_TEXT, list[index])
+        }
+        val saved = SubtitleMemory.get(this, subtitleKey)
+        if (saved?.off == true) return showSubtitles(off = true)
+        if (downloaded != null) {
+            val index = found.indexOfFirst { it.label?.startsWith(Subtitles.LABEL) == true }
+            if (index >= 0) return select(index)
+        }
+        if (saved != null && saved.path == null) {
+            val index = Subtitles.match(found, SubtitleTrack(saved.language, saved.label, saved.forced))
+            if (index != null) return select(index)
+        }
+        val wanted = Subtitles.wanted(Settings.get(this, "subtitle_languages"), intent.getStringExtra("language"))
+        val have = Subtitles.existing(found, wanted)
+        if (have != null) return select(have)
+        if (Settings.on(this, "subtitles")) download(asked = false)
+    }
+
+    private fun download(asked: Boolean) {
+        if (Settings.get(this, "opensubtitles_api_key").isEmpty()) {
+            toast("Add your OpenSubtitles key in Settings to download subtitles")
+            return
+        }
+        if (asked) toast("Looking for subtitles…")
+        val job = ++subtitleJob
+        val request = SubtitleRequest(
+            intent.data.toString(), videoName, titleId, season, episode,
+            intent.getStringExtra("language"), player?.videoFormat?.frameRate ?: -1f, HashSet(tried),
+        )
+        val app = applicationContext
+        Api.load({ Subtitles.fetch(app, request) }) { reply ->
+            val p = player
+            if (job != subtitleJob || p == null) return@load
+            val got = reply.getOrElse {
+                toast("Subtitles: ${it.message}")
+                return@load
+            }
+            tried.add(got.fileId)
+            downloaded = SubtitleChoice(language = got.language, path = got.path, video = videoName)
+            SubtitleMemory.set(this, subtitleKey, downloaded!!)
+            // the player only takes a new subtitle file along with the video
+            subtitlesChosen = false
+            val at = p.currentPosition
+            p.setMediaItem(build(), at)
+            toast("${Subtitles.languageName(got.language)} subtitles loaded (${got.fit})")
+        }
+    }
+
+    private fun toast(message: String) =
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
 
     private fun draw() {
         val p = player ?: return
@@ -278,15 +408,33 @@ class PlayerActivity : Activity(), PlayerActions {
 
     override fun subtitles() {
         val list = tracks(C.TRACK_TYPE_TEXT)
-        val selected = list.indexOfFirst { (g, i) -> g.isTrackSelected(i) } + 1
-        val names = listOf("Off") + list.map { (g, i) -> trackName(g.getTrackFormat(i)) }
+        val off = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+        val selected = if (off) 0 else list.indexOfFirst { (g, i) -> g.isTrackSelected(i) } + 1
+        val names = listOf("Off") + list.map { (g, i) -> trackName(g.getTrackFormat(i)) } +
+            if (downloaded == null) "Download subtitles" else "Download a different one"
         controls.choose("Subtitles", names, selected) { choice ->
-            val p = player ?: return@choose
-            if (choice == 0) {
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-            } else {
-                pickTrack(C.TRACK_TYPE_TEXT, list[choice - 1])
+            when {
+                choice == 0 -> {
+                    subtitleJob++
+                    showSubtitles(off = true)
+                    SubtitleMemory.set(this, subtitleKey, SubtitleChoice(off = true))
+                }
+                choice > list.size -> {
+                    showSubtitles(off = false)
+                    download(asked = true)
+                }
+                else -> {
+                    subtitleJob++
+                    showSubtitles(off = false)
+                    pickTrack(C.TRACK_TYPE_TEXT, list[choice - 1])
+                    val track = describe(list[choice - 1])
+                    val own = downloaded
+                    SubtitleMemory.set(
+                        this, subtitleKey,
+                        if (own != null && track.label?.startsWith(Subtitles.LABEL) == true) own
+                        else SubtitleChoice(language = track.language, label = track.label, forced = track.forced),
+                    )
+                }
             }
         }
     }

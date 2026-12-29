@@ -7,6 +7,7 @@ object Settings {
     val keys = listOf(
         "tmdb_api_key", "torbox_key", "aiostreams",
         "mdblist_api_key", "omdb_api_key", "theintrodb_api_key",
+        "opensubtitles_api_key", "opensubtitles_username", "opensubtitles_password",
     )
 
     /** yes/no options, named as in mediahub.conf; "autoskip" is off unless turned on. */

@@ -26,6 +26,7 @@ class SettingsActivity : Activity() {
             "skipsegments" to "Skip buttons",
             "autoskip" to "Skip intro and recap automatically",
             "autonext" to "Play the next episode automatically",
+            "subtitles" to "Download subtitles when a file has none",
         )
         for ((key, label) in options) {
             val row = Ui.line(this)
@@ -58,6 +59,9 @@ class SettingsActivity : Activity() {
             "mdblist_api_key" to "MDBList key (Rotten Tomatoes scores)",
             "omdb_api_key" to "OMDb key (IMDb episode ratings)",
             "theintrodb_api_key" to "TheIntroDB key (optional)",
+            "opensubtitles_api_key" to "OpenSubtitles API key (subtitle downloads)",
+            "opensubtitles_username" to "OpenSubtitles username (optional, more downloads)",
+            "opensubtitles_password" to "OpenSubtitles password (optional)",
         )
         for (key in Settings.keys) {
             add(Ui.text(this, labels.getValue(key), 13f, Ui.DIM), 12)
@@ -76,7 +80,7 @@ class SettingsActivity : Activity() {
             for (key in Settings.keys) {
                 Settings.set(this, key, pasted[key] ?: fields.getValue(key).text.toString())
             }
-            for (key in listOf("skipsegments", "autonext")) pasted[key]?.let { Settings.set(this, key, it) }
+            for (key in listOf("skipsegments", "autonext", "subtitles", "subtitle_languages")) pasted[key]?.let { Settings.set(this, key, it) }
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()
         }
