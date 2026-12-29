@@ -20,7 +20,7 @@ data class Title(
 
 data class Season(val number: Int, val name: String, val episodes: Int)
 
-data class Episode(val number: Int, val name: String, val aired: String) {
+data class Episode(val number: Int, val name: String, val aired: String, val rating: Double = 0.0) {
     val available: Boolean get() = aired.isNotEmpty() && aired <= LocalDate.now().toString()
 }
 
@@ -67,6 +67,67 @@ object Api {
 
     private fun text(o: JSONObject, key: String) = if (o.isNull(key)) "" else o.optString(key)
 
+    private fun title(o: JSONObject, type: String) = Title(
+        id = o.getInt("id"), tv = type == "tv",
+        name = text(o, if (type == "tv") "name" else "title"),
+        year = text(o, if (type == "tv") "first_air_date" else "release_date").take(4),
+        rating = o.optDouble("vote_average", 0.0),
+        poster = text(o, "poster_path").ifEmpty { null },
+        language = text(o, "original_language").ifEmpty { "en" },
+    )
+
+    private fun kind(tv: Boolean) = if (tv) "tv" else "movie"
+
+    /** TMDB's usual recommendations, or "similar" when it has none. */
+    fun recommendations(context: Context, tv: Boolean, id: Int): List<Title> {
+        val first = objects(tmdb(context, "/${kind(tv)}/$id/recommendations").optJSONArray("results"))
+        val list = first.ifEmpty { objects(tmdb(context, "/${kind(tv)}/$id/similar").optJSONArray("results")) }
+        return list.map { title(it, kind(tv)) }
+    }
+
+    /** TMDB's recommendations rarely cross languages, so this goes by genres and themes. */
+    fun similarIn(context: Context, tv: Boolean, id: Int, code: String): List<Title> {
+        val info = tmdb(context, "/${kind(tv)}/$id?append_to_response=keywords")
+        val replies = Similar.queries(kind(tv), info, code).map { (path, bonus) ->
+            bonus to runCatching { objects(tmdb(context, path).optJSONArray("results")) }
+        }
+        if (replies.all { it.second.isFailure }) replies.first().second.getOrThrow()
+        val found = replies.map { it.first to (it.second.getOrNull() ?: emptyList()) }
+        return Similar.rank(found, Similar.genreIds(info), id).map { title(it, kind(tv)) }
+    }
+
+    fun mdblist(key: String, tv: Boolean, id: Int): Scores {
+        val reply = get("https://api.mdblist.com/tmdb/${if (tv) "show" else "movie"}/$id?apikey=${encode(key)}", timeout = 15_000)
+        if (reply.optJSONArray("ratings") == null) throw IOException("No ratings in reply")
+        return Scores.fromMdblist(reply)
+    }
+
+    fun cinemeta(tv: Boolean, imdb: String): JSONObject =
+        get("https://v3-cinemeta.strem.io/meta/${if (tv) "series" else "movie"}/$imdb.json", timeout = 15_000)
+
+    fun omdbSeason(key: String, imdb: String, season: Int): JSONObject {
+        val reply = get("https://www.omdbapi.com/?i=$imdb&Season=$season&apikey=${encode(key)}", timeout = 15_000)
+        if (reply.optString("Response") != "True") throw IOException("OMDb request failed")
+        return reply
+    }
+
+    fun segments(context: Context, id: Int, season: Int?, episode: Int?, duration: Long): List<Segment> {
+        var url = "https://api.theintrodb.org/v4/media?tmdb_id=$id"
+        if (season != null && episode != null) url += "&season=$season&episode=$episode"
+        if (duration > 0) url += "&duration_ms=$duration"
+        val key = Settings.get(context, "theintrodb_api_key")
+        return Playback.segments(get(url, if (key.isEmpty()) null else "Bearer $key", 10_000))
+    }
+
+    /** The next aired episode: later in this season, else the first of the next one. */
+    fun nextEpisode(context: Context, show: Int, season: Int, episode: Int): Pair<Int, Episode>? {
+        episodes(context, show, season).filter { it.number > episode }.minByOrNull { it.number }
+            ?.let { return if (it.available) season to it else null }
+        if (season == 0 || seasons(context, show).none { it.number == season + 1 }) return null
+        val first = episodes(context, show, season + 1).minByOrNull { it.number }
+        return first?.takeIf { it.available }?.let { season + 1 to it }
+    }
+
     fun search(context: Context, query: String): List<Title> {
         // "alien 1979" narrows by year
         val m = Regex("^(.*?)\\s+\\(?((19|20)\\d\\d)\\)?$").find(query)
@@ -76,14 +137,7 @@ object Api {
         val all = objects(reply.optJSONArray("results")).mapNotNull {
             val type = it.optString("media_type")
             if (type != "movie" && type != "tv") return@mapNotNull null
-            Title(
-                id = it.getInt("id"), tv = type == "tv",
-                name = text(it, if (type == "tv") "name" else "title"),
-                year = text(it, if (type == "tv") "first_air_date" else "release_date").take(4),
-                rating = it.optDouble("vote_average", 0.0),
-                poster = text(it, "poster_path").ifEmpty { null },
-                language = text(it, "original_language").ifEmpty { "en" },
-            )
+            title(it, type)
         }
         return all.filter { it.year == year }.ifEmpty { all }
     }
@@ -96,7 +150,12 @@ object Api {
 
     fun episodes(context: Context, show: Int, season: Int): List<Episode> =
         objects(tmdb(context, "/tv/$show/season/$season").optJSONArray("episodes"))
-            .map { Episode(it.getInt("episode_number"), text(it, "name"), text(it, "air_date")) }
+            .map {
+                Episode(
+                    it.getInt("episode_number"), text(it, "name"), text(it, "air_date"),
+                    it.optDouble("vote_average", 0.0),
+                )
+            }
 
     fun imdbId(context: Context, tv: Boolean, id: Int): String {
         val reply = tmdb(context, "/${if (tv) "tv" else "movie"}/$id/external_ids")

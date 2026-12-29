@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.Display
 import android.widget.LinearLayout
 
 /** Stream links for a film or an episode, one tab per source, best first. */
@@ -26,6 +25,32 @@ class StreamsActivity : Activity() {
         else "%s  S%02dE%02d · %s".format(name, season, episode, intent.getStringExtra("episodeName") ?: "")
 
         val page = Ui.page(this, heading)
+        val rating = intent.getDoubleExtra("rating", 0.0)
+        val scores = Ui.text(this, "", 15f)
+        page.addView(scores)
+        var title = ""
+        var one = ""
+        fun showScores() {
+            scores.text = listOf(one, title).filter { it.isNotEmpty() }.joinToString("\n")
+        }
+        Ratings.title(this, season != null, id) {
+            val label = it.label(rating)
+            title = if (season == null || label.isEmpty()) label else "Show:  $label"
+            showScores()
+        }
+        if (season != null && episode != null) {
+            val own = intent.getDoubleExtra("episodeRating", 0.0)
+            Ratings.season(this, id, season) { found ->
+                one = Scores.rating(found[episode], own)?.let { "This episode:  $it" } ?: ""
+                showScores()
+            }
+        }
+        if (season == null) {
+            page.addView(Ui.row(this, "More like this") {
+                startActivity(Intent(intent).setClass(this, SimilarActivity::class.java).putExtra("tv", false))
+            })
+        }
+
         tabs = LinearLayout(this)
         list = Ui.column(this)
         page.addView(tabs)
@@ -33,7 +58,7 @@ class StreamsActivity : Activity() {
         if (Settings.get(this, "torbox_key").isEmpty()) tab = 1
         draw()
 
-        val screen = screen()
+        val screen = Ui.screen(this)
         Api.load({ Api.imdbId(this, season != null, id) }) { reply ->
             val imdb = reply.getOrElse { error ->
                 found.indices.forEach { found[it] = Result.failure(error) }
@@ -52,12 +77,6 @@ class StreamsActivity : Activity() {
                 }
             }
         }
-    }
-
-    private fun screen(): Screen {
-        @Suppress("DEPRECATION")
-        val types = windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
-        return Screen(types.isNotEmpty(), Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in types)
     }
 
     private fun draw() {
@@ -100,7 +119,15 @@ class StreamsActivity : Activity() {
         startActivity(
             Intent(this, PlayerActivity::class.java).setData(Uri.parse(stream.url))
                 .putExtra(PlayerActivity.EXTRA_LANGUAGE, intent.getStringExtra("language") ?: "en")
-                .putExtra(PlayerActivity.EXTRA_REMEMBER, false),
+                .putExtra(PlayerActivity.EXTRA_REMEMBER, false)
+                // for skip buttons, the next episode and More Like This
+                .putExtra("id", intent.getIntExtra("id", 0))
+                .putExtra("name", intent.getStringExtra("name"))
+                .putExtra("rating", intent.getDoubleExtra("rating", 0.0))
+                .putExtra("season", intent.getIntExtra("season", -1))
+                .putExtra("episode", intent.getIntExtra("episode", -1))
+                .putExtra("source", tab)
+                .putExtra("file", stream.file),
         )
     }
 }

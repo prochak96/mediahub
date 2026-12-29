@@ -5,6 +5,8 @@ package com.prochak.mediahub
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
@@ -37,6 +39,14 @@ class PlayerActivity : Activity() {
     private var audioOutput = "-"
     private var error: String? = null
     private var position = 0L
+    private lateinit var extras: PlayerExtras
+    private val handler = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() {
+            player?.let { extras.tick(it) }
+            handler.postDelayed(this, 500)
+        }
+    }
 
     companion object {
         const val EXTRA_LANGUAGE = "language"
@@ -53,11 +63,14 @@ class PlayerActivity : Activity() {
             textSize = 14f
             setPadding(24, 16, 24, 16)
         }
-        setContentView(FrameLayout(this).apply {
+        info.visibility = View.GONE
+        val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(view)
             addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
-        })
+        }
+        setContentView(root)
+        extras = PlayerExtras(this, view, root)
     }
 
     override fun onStart() {
@@ -122,10 +135,12 @@ class PlayerActivity : Activity() {
             p.prepare()
         }
         refresh()
+        handler.post(ticker)
     }
 
     override fun onStop() {
         super.onStop()
+        handler.removeCallbacks(ticker)
         player?.let { position = it.currentPosition; it.release() }
         player = null
     }
@@ -134,6 +149,7 @@ class PlayerActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         position = 0
+        extras.reset()
     }
 
     /** Up or Menu shows and hides the format panel; other keys drive the player. */
@@ -146,7 +162,14 @@ class PlayerActivity : Activity() {
             }
             return true
         }
-        if (event.keyCode != KeyEvent.KEYCODE_BACK && view.dispatchKeyEvent(event)) return true
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            // Back closes a card or button before it leaves the player
+            if (event.action == KeyEvent.ACTION_UP && extras.dismiss()) return true
+            return super.dispatchKeyEvent(event)
+        }
+        if (extras.down(event)) return true
+        if (extras.handles(event)) return super.dispatchKeyEvent(event)
+        if (view.dispatchKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)
     }
 

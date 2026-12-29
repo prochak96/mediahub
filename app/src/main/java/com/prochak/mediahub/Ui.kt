@@ -2,12 +2,14 @@ package com.prochak.mediahub
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.util.LruCache
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
@@ -78,9 +80,46 @@ object Ui {
         }
         val words = column(context)
         words.addView(text(context, title, 17f))
-        if (detail.isNotEmpty()) words.addView(text(context, detail, 13f, DIM))
+        words.addView(text(context, detail, 13f, DIM).apply {
+            tag = DETAIL
+            visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
+        })
         row.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         return row
+    }
+
+    private const val DETAIL = "detail"
+
+    /** Changes a row's second line. */
+    fun detail(row: View, value: String) {
+        val view = row.findViewWithTag<TextView>(DETAIL) ?: return
+        view.text = value
+        view.visibility = if (value.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    /** A film or show row; its ratings fill in as they arrive. */
+    fun titleRow(context: Context, t: Title, onClick: () -> Unit): View {
+        val about = listOf(if (t.tv) "Series" else "Film", t.year).filter { it.isNotEmpty() }.joinToString("  •  ")
+        val view = row(context, t.name, about, poster(context, t.poster), onClick = onClick)
+        Ratings.title(context, t.tv, t.id) {
+            detail(view, listOf(about, it.label(t.rating)).filter { s -> s.isNotEmpty() }.joinToString("  •  "))
+        }
+        return view
+    }
+
+    /** Seasons of a show, or the stream links of a film. */
+    fun open(context: Context, t: Title) {
+        val screen = if (t.tv) BrowseActivity::class.java else StreamsActivity::class.java
+        context.startActivity(
+            Intent(context, screen).putExtra("id", t.id).putExtra("name", t.name)
+                .putExtra("language", t.language).putExtra("rating", t.rating),
+        )
+    }
+
+    fun screen(activity: Activity): Screen {
+        @Suppress("DEPRECATION")
+        val types = activity.windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
+        return Screen(types.isNotEmpty(), Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in types)
     }
 
     private val posters = LruCache<String, Bitmap>(120)

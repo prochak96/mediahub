@@ -8,6 +8,12 @@ A media app for Google TV.
 - Seasons and episodes
 - Torrentio and AIOStreams links, highest resolution first
 - Playback with ExoPlayer; Up (or Menu) shows the video and audio formats in use
+- IMDb and Rotten Tomatoes ratings (TMDB's when there is no IMDb rating), and
+  IMDb episode ratings
+- Skip intro, recap and credits buttons; optional auto-skip
+- "Up next" countdown and autoplay of the next episode
+- More Like This, with See by language; in the player press Down while the
+  controls are hidden, or tap the button shown with them
 
 Add your keys under **Settings** in the app, one by one or by pasting
 `mediahub.conf`. MediaHub can also be chosen as the external player in other apps.

@@ -94,22 +94,12 @@ class MainActivity : Activity() {
             val titles = reply.getOrElse { return@load note(it.message ?: "Search failed") }
             if (titles.isEmpty()) return@load note("No matches.")
             results.removeAllViews()
-            for (t in titles) {
-                val detail = listOf(
-                    if (t.tv) "Series" else "Film", t.year,
-                    if (t.rating > 0) "★ %.1f".format(t.rating) else "",
-                ).filter { it.isNotEmpty() }.joinToString("  •  ")
-                results.addView(Ui.row(this, t.name, detail, Ui.poster(this, t.poster)) { choose(t) })
-            }
+            for (t in titles) results.addView(Ui.titleRow(this, t) { choose(t) })
         }
     }
 
     private fun choose(t: Title) {
         Settings.addSearch(this, t.name)
-        val screen = if (t.tv) BrowseActivity::class.java else StreamsActivity::class.java
-        startActivity(
-            Intent(this, screen).putExtra("id", t.id).putExtra("name", t.name)
-                .putExtra("language", t.language),
-        )
+        Ui.open(this, t)
     }
 }

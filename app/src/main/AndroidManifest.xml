@@ -6,6 +6,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
+        android:enableOnBackInvokedCallback="false"
         android:label="MediaHub"
         android:icon="@drawable/icon"
         android:banner="@drawable/banner"
@@ -25,6 +26,7 @@
         <activity android:name=".BrowseActivity" />
         <activity android:name=".StreamsActivity" />
         <activity android:name=".SettingsActivity" />
+        <activity android:name=".SimilarActivity" />
         <activity android:name=".LinkActivity" />
 
         <!-- also offered as an external player by other apps -->

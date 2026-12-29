@@ -4,7 +4,14 @@ import android.content.Context
 
 /** API keys, kept in this app's private storage on the device. */
 object Settings {
-    val keys = listOf("tmdb_api_key", "torbox_key", "aiostreams")
+    val keys = listOf(
+        "tmdb_api_key", "torbox_key", "aiostreams",
+        "mdblist_api_key", "omdb_api_key", "theintrodb_api_key",
+    )
+
+    /** yes/no options, named as in mediahub.conf; "autoskip" is off unless turned on. */
+    fun on(context: Context, key: String): Boolean =
+        get(context, key).ifEmpty { if (key == "autoskip") "no" else "yes" } == "yes"
 
     private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 

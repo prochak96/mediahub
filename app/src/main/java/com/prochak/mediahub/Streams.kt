@@ -24,12 +24,12 @@ data class Stream(
 )
 
 object Streams {
-    private class Language(val code: String, val name: String, val words: List<String>, val flags: List<String>)
+    class Language(val code: String, val name: String, val words: List<String>, val flags: List<String>)
 
     private fun lang(code: String, name: String, words: String, vararg flags: String) =
         Language(code, name, words.split(' '), flags.toList())
 
-    private val languages = listOf(
+    val languages = listOf(
         lang("en", "English", "eng english", "🇬🇧", "🇺🇸"),
         lang("it", "Italian", "ita italian", "🇮🇹"),
         lang("ru", "Russian", "rus russian", "🇷🇺"),
