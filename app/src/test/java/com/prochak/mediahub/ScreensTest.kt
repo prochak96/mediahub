@@ -88,7 +88,7 @@ class ScreensTest {
     private fun settle() {
         repeat(40) {
             Thread.sleep(50)
-            shadowOf(Looper.getMainLooper()).idle()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
         }
     }
 

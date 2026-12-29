@@ -70,7 +70,7 @@ class DetailsActivity : Activity() {
             drawListed()
         }
         buttons.addView(Ui.space(this, listed, start = 10))
-        buttons.addView(Ui.space(this, Ui.pill(this, "More like this") {
+        buttons.addView(Ui.space(this, Ui.pill(this, if (Ui.wide(this)) "More like this" else "Similar") {
             startActivity(Intent(this, SimilarActivity::class.java).putTitle(title))
         }, start = 10))
         add(buttons, 18, -2)
