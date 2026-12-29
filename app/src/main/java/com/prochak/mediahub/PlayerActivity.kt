@@ -19,6 +19,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -27,10 +28,11 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
-/** Plays one link and reports which formats and decoders are really in use. */
-class PlayerActivity : Activity() {
+/** Plays one link, with its own controls, and can report which formats and decoders are in use. */
+class PlayerActivity : Activity(), PlayerActions {
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
     private lateinit var info: TextView
@@ -40,10 +42,17 @@ class PlayerActivity : Activity() {
     private var error: String? = null
     private var position = 0L
     private lateinit var extras: PlayerExtras
+    private lateinit var controls: PlayerControls
+    private var ticks = 0
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
-            player?.let { extras.tick(it) }
+            player?.let {
+                extras.tick(it)
+                draw()
+                // keep the place now and then, in case the app is closed abruptly
+                if (++ticks % 20 == 0) remember()
+            }
             handler.postDelayed(this, 500)
         }
     }
@@ -56,7 +65,11 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        view = PlayerView(this).apply { setShowSubtitleButton(true) }
+        view = PlayerView(this).apply {
+            useController = false
+            isFocusable = true
+            isFocusableInTouchMode = false
+        }
         info = TextView(this).apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(0xC0000000.toInt())
@@ -67,10 +80,13 @@ class PlayerActivity : Activity() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(view)
-            addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         }
+        controls = PlayerControls(this, this)
+        root.addView(controls)
         setContentView(root)
-        extras = PlayerExtras(this, view, root)
+        extras = PlayerExtras(this, view, root, controls) { remember() }
+        root.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        view.setOnClickListener { controls.show() }
     }
 
     override fun onStart() {
@@ -130,47 +146,234 @@ class PlayerActivity : Activity() {
                     refresh()
                 }
             })
+            // carry on where this film or episode was left
+            if (position == 0L && titleId != 0) {
+                Library.progress(this, intent.title().copy(tv = season >= 0), season, episode)
+                    ?.takeIf { it.started }?.let { position = it.position }
+            }
             p.setMediaItem(MediaItem.fromUri(uri), position)
             p.playWhenReady = true
             p.prepare()
         }
         refresh()
         handler.post(ticker)
+        names()
+        controls.show()
     }
 
     override fun onStop() {
         super.onStop()
         handler.removeCallbacks(ticker)
+        remember()
         player?.let { position = it.currentPosition; it.release() }
         player = null
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        remember()
         setIntent(intent)
         position = 0
         extras.reset()
     }
 
-    /** Up or Menu shows and hides the format panel; other keys drive the player. */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val toggles = event.keyCode == KeyEvent.KEYCODE_MENU ||
-            (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && !view.isControllerFullyVisible)
-        if (toggles) {
-            if (event.action == KeyEvent.ACTION_UP) {
-                info.visibility = if (info.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            }
-            return true
+    private val titleId get() = intent.getIntExtra("id", 0)
+    private val season get() = intent.getIntExtra("season", -1)
+    private val episode get() = intent.getIntExtra("episode", -1)
+
+    private fun names() {
+        val known = titleId != 0
+        val title = if (known) intent.title().name else intent.data?.lastPathSegment ?: "Video"
+        val detail = if (season >= 0) "S%02dE%02d · %s".format(season, episode, intent.getStringExtra("episodeName") ?: "")
+        else intent.title().year
+        controls.names(title, detail, episode >= 0, known)
+    }
+
+    private fun draw() {
+        val p = player ?: return
+        val duration = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+        controls.update(
+            p.currentPosition, duration, p.bufferedPosition,
+            p.playWhenReady && p.playbackState != Player.STATE_ENDED,
+            p.playbackState == Player.STATE_BUFFERING, extras.segments,
+        )
+    }
+
+    /** Saves the place, for Resume and Continue watching. */
+    private fun remember() {
+        val p = player ?: return
+        if (titleId == 0 || p.duration == C.TIME_UNSET || p.duration <= 0) return
+        Library.save(
+            this,
+            Watched(
+                intent.title().copy(tv = season >= 0), season, episode,
+                intent.getStringExtra("episodeName") ?: "", p.currentPosition, p.duration,
+            ),
+        )
+    }
+
+    override fun playPause() {
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+        p.playWhenReady = !p.playWhenReady || p.playbackState == Player.STATE_ENDED
+        draw()
+        controls.keep()
+    }
+
+    override fun seekTo(position: Long) {
+        val p = player ?: return
+        val end = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        p.seekTo(position.coerceIn(0, end))
+        draw()
+        controls.keep()
+    }
+
+    override fun seekBy(amount: Long) = seekTo((player?.currentPosition ?: 0) + amount)
+
+    private fun tracks(type: Int): List<Pair<Tracks.Group, Int>> = player?.currentTracks?.groups.orEmpty()
+        .filter { it.type == type }
+        .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+
+    private fun trackName(f: Format): String {
+        val language = f.language?.takeIf { it != "und" }
+            ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH) }
+        val sound = when (f.channelCount) {
+            Format.NO_VALUE -> null
+            1 -> "Mono"
+            2 -> "Stereo"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> "${f.channelCount} channels"
         }
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            // Back closes a card or button before it leaves the player
-            if (event.action == KeyEvent.ACTION_UP && extras.dismiss()) return true
+        val codec = f.sampleMimeType?.substringAfter('/')?.removePrefix("x-")?.uppercase()
+            ?.takeIf { sound != null }
+        return listOfNotNull(language, f.label, sound, codec).distinct().joinToString(" · ").ifEmpty { "Unnamed" }
+    }
+
+    private fun pickTrack(type: Int, chosen: Pair<Tracks.Group, Int>) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(chosen.first.mediaTrackGroup, chosen.second))
+            .build()
+    }
+
+    override fun audio() {
+        val list = tracks(C.TRACK_TYPE_AUDIO)
+        val selected = list.indexOfFirst { (g, i) -> g.isTrackSelected(i) }
+        controls.choose("Audio", list.map { (g, i) -> trackName(g.getTrackFormat(i)) }, selected) {
+            pickTrack(C.TRACK_TYPE_AUDIO, list[it])
+        }
+    }
+
+    override fun subtitles() {
+        val list = tracks(C.TRACK_TYPE_TEXT)
+        val selected = list.indexOfFirst { (g, i) -> g.isTrackSelected(i) } + 1
+        val names = listOf("Off") + list.map { (g, i) -> trackName(g.getTrackFormat(i)) }
+        controls.choose("Subtitles", names, selected) { choice ->
+            val p = player ?: return@choose
+            if (choice == 0) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            } else {
+                pickTrack(C.TRACK_TYPE_TEXT, list[choice - 1])
+            }
+        }
+    }
+
+    override fun speed() {
+        val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+        val now = speeds.indexOf(player?.playbackParameters?.speed ?: 1f)
+        controls.choose("Speed", speeds.map { if (it == 1f) "Normal" else "$it×" }, now) {
+            player?.setPlaybackSpeed(speeds[it])
+        }
+    }
+
+    override fun picture() {
+        val modes = listOf(
+            AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+            AspectRatioFrameLayout.RESIZE_MODE_FILL,
+        )
+        controls.choose("Picture", listOf("Fit", "Zoom to fill", "Stretch"), modes.indexOf(view.resizeMode)) {
+            view.resizeMode = modes[it]
+        }
+    }
+
+    override fun nextEpisode() = extras.nextNow()
+
+    override fun similar() = extras.openSimilar()
+
+    override fun info() {
+        info.visibility = if (info.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        refresh()
+    }
+
+    override fun back() = finish()
+
+    override fun visibility(visible: Boolean) {
+        if (visible) draw() else extras.controlsHidden()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val key = event.keyCode
+        when (key) {
+            KeyEvent.KEYCODE_MENU -> {
+                if (!down) info()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (down && event.repeatCount == 0) {
+                    when (key) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> player?.playWhenReady = true
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> player?.playWhenReady = false
+                        else -> playPause()
+                    }
+                    controls.show()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (down) {
+                    seekBy(if (key == KeyEvent.KEYCODE_MEDIA_REWIND) -10_000 else 10_000)
+                    controls.show(focusSeek = true)
+                }
+                return true
+            }
+            // Back closes the list, then the controls, then a card or button, then the player
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    when {
+                        controls.choosing -> controls.closeChoices()
+                        controls.visible -> controls.hide()
+                        !extras.dismiss() -> finish()
+                    }
+                }
+                return true
+            }
+        }
+        if (controls.visible) {
+            controls.keep()
             return super.dispatchKeyEvent(event)
         }
-        if (extras.down(event)) return true
         if (extras.handles(event)) return super.dispatchKeyEvent(event)
-        if (view.dispatchKeyEvent(event)) return true
-        return super.dispatchKeyEvent(event)
+        when (key) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (down && event.repeatCount == 0) {
+                    playPause()
+                    controls.show()
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (down) {
+                    seekBy(if (key == KeyEvent.KEYCODE_DPAD_LEFT) -10_000 else 10_000)
+                    controls.show(focusSeek = true)
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (down) controls.show()
+            else -> return super.dispatchKeyEvent(event)
+        }
+        return true
     }
 
     private fun refresh() {
@@ -194,7 +397,7 @@ class PlayerActivity : Activity() {
             appendLine("Screen supports: " + screenHdr())
             unsupported(p.currentTracks).takeIf { it.isNotEmpty() }?.let { appendLine("Cannot play: $it") }
             error?.let { appendLine("ERROR: $it") }
-            append("Press Up to hide or show this")
+            append("Press Menu or Info to hide this")
         }
     }
 

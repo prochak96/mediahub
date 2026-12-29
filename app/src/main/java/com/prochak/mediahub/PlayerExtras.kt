@@ -8,10 +8,8 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -19,33 +17,39 @@ import androidx.media3.ui.PlayerView
 
 /**
  * What the player adds on top of playback: skip buttons, the "Up next" card and
- * the More Like This button. Only for titles opened from search; a pasted link
+ * More Like This. Only for titles opened from the app's screens; a pasted link
  * has none of it.
  */
-class PlayerExtras(private val activity: Activity, private val view: PlayerView, root: FrameLayout) {
+class PlayerExtras(
+    private val activity: Activity, private val view: PlayerView, root: FrameLayout,
+    private val controls: PlayerControls, private val beforeNext: () -> Unit,
+) {
     private class Next(val season: Int, val episode: Episode, val stream: Stream)
 
-    private var segments: List<Segment> = emptyList()
+    var segments: List<Segment> = emptyList()
+        private set
     private var asked = false
     private var next: Next? = null
     private var looked = false
+    private var wanted = false
     private var dismissedCard = false
     private var hidden: Segment? = null
     private val skipped = HashSet<Segment>()
     private var generation = 0
 
-    private val skip = button("Skip") { skipCurrent() }
-    private val playNow = button("Play now") { playNext() }
-    private val cancel = button("Don't play") { dismiss() }
-    private val upNext = TextView(activity).apply { setTextColor(-1); textSize = 16f }
-    private val card = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(0xE0101218.toInt())
-        setPadding(32, 24, 32, 24)
-        addView(upNext)
-        addView(LinearLayout(activity).apply { addView(playNow); addView(cancel) })
+    private val skip = Ui.pill(activity, "Skip") { skipCurrent() }
+    private val playNow = Ui.pill(activity, "▶  Play now", primary = true) { playNext() }
+    private val cancel = Ui.pill(activity, "Don't play") { dismiss() }
+    private val upNext = Ui.text(activity, "", 15f, bold = true, lines = 2)
+    private val card = Ui.column(activity).apply {
+        background = Ui.shape(activity, 0xF2161A23.toInt(), 16)
+        setPadding(Ui.dp(activity, 20), Ui.dp(activity, 16), Ui.dp(activity, 20), Ui.dp(activity, 16))
+        addView(upNext, LinearLayout.LayoutParams(Ui.dp(activity, 280), -2))
+        addView(Ui.line(activity).apply {
+            addView(Ui.space(activity, playNow, end = 10))
+            addView(cancel)
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(activity, 14) })
     }
-    private val more = button("More like this") { openSimilar() }
 
     private val intent: Intent get() = activity.intent
     private val id get() = intent.getIntExtra("id", 0)
@@ -53,41 +57,20 @@ class PlayerExtras(private val activity: Activity, private val view: PlayerView,
     private val episode get() = intent.getIntExtra("episode", -1).takeIf { it >= 0 }
 
     init {
-        fun corner(gravity: Int, bottom: Int) = FrameLayout.LayoutParams(-2, -2, gravity).apply {
-            setMargins(Ui.dp(activity, 32), Ui.dp(activity, 32), Ui.dp(activity, 32), Ui.dp(activity, bottom))
+        fun corner() = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(Ui.dp(activity, 32), Ui.dp(activity, 32), Ui.side(activity), Ui.dp(activity, 130))
         }
-        root.addView(skip, corner(Gravity.BOTTOM or Gravity.END, 120))
-        root.addView(card, corner(Gravity.BOTTOM or Gravity.END, 120))
-        root.addView(more, corner(Gravity.TOP or Gravity.END, 32))
+        root.addView(skip, corner())
+        root.addView(card, corner())
         skip.visibility = View.GONE
         card.visibility = View.GONE
-        more.visibility = View.GONE
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {
-            more.visibility = if (id != 0) it else View.GONE
-            // once the controls close, OK goes back to whatever is still on screen
-            if (it != View.VISIBLE) {
-                if (card.visibility == View.VISIBLE) playNow.requestFocus()
-                else if (skip.visibility == View.VISIBLE) skip.requestFocus()
-            }
-        })
     }
 
-    private fun button(label: String, onClick: () -> Unit) = Button(activity).apply {
-        text = label
-        isAllCaps = false
-        isFocusableInTouchMode = false
-        setTextColor(-1)
-        background = android.graphics.drawable.StateListDrawable().apply {
-            fun shape(colour: Int) = android.graphics.drawable.GradientDrawable().apply {
-                setColor(colour)
-                cornerRadius = Ui.dp(activity, 8).toFloat()
-            }
-            addState(intArrayOf(android.R.attr.state_focused), shape(0xFF0088B8.toInt()))
-            addState(intArrayOf(android.R.attr.state_pressed), shape(0xFF0088B8.toInt()))
-            addState(intArrayOf(), shape(0xC0303642.toInt()))
-        }
-        setPadding(Ui.dp(activity, 20), 0, Ui.dp(activity, 20), 0)
-        setOnClickListener { onClick() }
+    /** Once the controls close, OK goes back to whatever is still on screen. */
+    fun controlsHidden() {
+        if (card.visibility == View.VISIBLE) playNow.requestFocus()
+        else if (skip.visibility == View.VISIBLE) skip.requestFocus()
+        else view.requestFocus()
     }
 
     /** A new file: forget everything about the last one. */
@@ -97,6 +80,7 @@ class PlayerExtras(private val activity: Activity, private val view: PlayerView,
         asked = false
         next = null
         looked = false
+        wanted = false
         dismissedCard = false
         hidden = null
         skipped.clear()
@@ -159,7 +143,7 @@ class PlayerExtras(private val activity: Activity, private val view: PlayerView,
         val appearing = box.visibility != View.VISIBLE
         box.visibility = View.VISIBLE
         // take the remote's OK press, unless the playback controls are in use
-        if (appearing && !view.isControllerFullyVisible) focus.requestFocus()
+        if (appearing && !controls.visible) focus.requestFocus()
     }
 
     private fun hide(box: View) {
@@ -169,14 +153,7 @@ class PlayerExtras(private val activity: Activity, private val view: PlayerView,
         if (had) view.requestFocus()
     }
 
-    private val focused: Boolean get() = skip.hasFocus() || card.hasFocus() || more.hasFocus()
-
-    /** Down, with the controls hidden, opens More Like This from the remote. */
-    fun down(event: KeyEvent): Boolean {
-        if (event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || view.isControllerFullyVisible || id == 0) return false
-        if (event.action == KeyEvent.ACTION_UP) openSimilar()
-        return true
-    }
+    private val focused: Boolean get() = skip.hasFocus() || card.hasFocus()
 
     /** True when the key belongs to one of these buttons rather than the player. */
     fun handles(event: KeyEvent): Boolean {
@@ -236,15 +213,37 @@ class PlayerExtras(private val activity: Activity, private val view: PlayerView,
                 Playback.closest(Streams.collect(found, language, name, screen), url, file)
                     ?.let { Next(season, episode, it) }
             }
-        }) { if (mine == generation) next = it.getOrNull() }
+        }) {
+            if (mine != generation) return@load
+            next = it.getOrNull()
+            if (wanted) {
+                wanted = false
+                if (next != null) playNext()
+                else {
+                    looked = false
+                    android.widget.Toast.makeText(activity, "No cached link for a next episode", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** From the Next episode button: looks the episode up first if need be. */
+    fun nextNow() {
+        if (next != null) return playNext()
+        wanted = true
+        if (!looked) findNext()
+        android.widget.Toast.makeText(activity, "Finding the next episode…", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun playNext() {
         val ready = next ?: return
         val player = view.player ?: return
+        beforeNext()
         intent.data = Uri.parse(ready.stream.url)
         intent.putExtra("season", ready.season)
             .putExtra("episode", ready.episode.number)
+            .putExtra("episodeName", ready.episode.name)
+            .putExtra("episodeRating", ready.episode.rating)
             .putExtra("file", ready.stream.file)
         reset()
         player.setMediaItem(MediaItem.fromUri(ready.stream.url))
@@ -252,11 +251,8 @@ class PlayerExtras(private val activity: Activity, private val view: PlayerView,
         player.playWhenReady = true
     }
 
-    private fun openSimilar() {
-        activity.startActivity(
-            Intent(activity, SimilarActivity::class.java).putExtra("id", id)
-                .putExtra("tv", season != null)
-                .putExtra("name", intent.getStringExtra("name")),
-        )
+    fun openSimilar() {
+        val title = intent.title().copy(tv = season != null)
+        activity.startActivity(Intent(activity, SimilarActivity::class.java).putTitle(title))
     }
 }

@@ -1,7 +1,6 @@
 package com.prochak.mediahub
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import android.widget.LinearLayout
 
@@ -44,39 +43,50 @@ class SimilarActivity : Activity() {
         show()
     }
 
-    private fun note(message: String) = list.addView(Ui.text(this, message, 14f, Ui.DIM))
+    private fun note(message: String) = list.addView(Ui.space(this, Ui.text(this, message, 14f, Ui.DIM), top = 16))
 
     private fun show() {
         val mine = ++request
         list.removeAllViews()
         if (picking && code == null) {
-            for (l in Streams.languages) {
-                list.addView(Ui.row(this, l.name) { code = l.code; show() })
+            note("Choose a language")
+            val across = if (Ui.wide(this)) 5 else 2
+            for (group in Streams.languages.chunked(across)) {
+                val row = Ui.line(this)
+                for (l in group) {
+                    val button = Ui.pill(this, l.name) { code = l.code; show() }
+                    row.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        marginEnd = Ui.dp(this@SimilarActivity, 12)
+                    })
+                }
+                repeat(across - group.size) { row.addView(android.view.View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@SimilarActivity, 12) })
             }
-            list.getChildAt(0).requestFocus()
+            (list.getChildAt(1) as LinearLayout).getChildAt(0).requestFocus()
             return
         }
         val id = intent.getIntExtra("id", 0)
         val tv = intent.getBooleanExtra("tv", false)
         val chosen = code
         val language = Streams.languages.firstOrNull { it.code == chosen }?.name
-        val first = Ui.row(this, "See by language", language?.let { "Showing $it" } ?: "") {
+        val first = Ui.pill(this, language?.let { "Language: $it" } ?: "See by language", selected = chosen != null) {
             code = null
             picking = true
             show()
         }
-        list.addView(first)
+        list.addView(first, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@SimilarActivity, 14) })
         first.requestFocus()
-        note("Loading…")
+        val results = Ui.column(this)
+        list.addView(results)
+        results.addView(Ui.space(this, Ui.text(this, "Loading…", 14f, Ui.DIM), top = 16))
         Api.load({
             if (chosen == null) Api.recommendations(this, tv, id) else Api.similarIn(this, tv, id, chosen)
         }) { reply ->
             if (mine != request || isDestroyed) return@load
-            list.removeViewAt(1)
+            results.removeAllViews()
             val titles = reply.getOrElse { note(it.message ?: "Request failed"); return@load }
             if (titles.isEmpty()) note(language?.let { "No similar $it titles found." } ?: "No recommendations found.")
-            for (t in titles) list.addView(Ui.titleRow(this, t) { Ui.open(this, t) })
-            list.getChildAt(1)?.requestFocus()
+            else Ui.grid(this, results, titles) { Ui.open(this, it) }
         }
     }
 }

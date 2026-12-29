@@ -6,11 +6,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 
 /** Plays a link typed or pasted by hand. */
@@ -20,42 +17,28 @@ class LinkActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (32 * resources.displayMetrics.density).toInt()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+        val page = Ui.page(this, "Open a link", "Play a stream address directly")
+        input = Ui.field(this, "Paste a stream link", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        input.imeOptions = EditorInfo.IME_ACTION_GO
+        input.setSingleLine()
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_GO) play(input.text.toString())
+            action == EditorInfo.IME_ACTION_GO
         }
-        root.addView(TextView(this).apply { text = "Open a link"; textSize = 28f })
-        input = EditText(this).apply {
-            hint = "Paste a stream link"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
-            setSingleLine()
-            setOnEditorActionListener { _, action, _ ->
-                if (action == EditorInfo.IME_ACTION_GO) play(text.toString())
-                action == EditorInfo.IME_ACTION_GO
-            }
-        }
-        root.addView(input)
-        root.addView(Button(this).apply {
-            text = "Play"
-            setOnClickListener { play(input.text.toString()) }
-        })
-        recent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(recent)
-        setContentView(ScrollView(this).apply { addView(root) })
+        page.addView(input, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@LinkActivity, 18) })
+        page.addView(Ui.pill(this, "▶  Play", primary = true) { play(input.text.toString()) },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@LinkActivity, 14) })
+        recent = Ui.column(this)
+        page.addView(recent)
     }
 
     override fun onResume() {
         super.onResume()
         recent.removeAllViews()
         for (link in RecentLinks.all(this)) {
-            recent.addView(Button(this).apply {
-                // only the file name: links can contain account keys
-                text = Uri.parse(link).lastPathSegment?.takeLast(80) ?: "Link"
-                isAllCaps = false
-                setOnClickListener { play(link) }
-            })
+            // only the file name: links can contain account keys
+            val button = Ui.pill(this, Uri.parse(link).lastPathSegment?.takeLast(80) ?: "Link") { play(link) }
+            recent.addView(button, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@LinkActivity, 10) })
         }
     }
 

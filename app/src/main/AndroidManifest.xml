@@ -23,7 +23,9 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".BrowseActivity" />
+        <activity android:name=".DetailsActivity" />
+        <activity android:name=".SearchActivity"
+            android:windowSoftInputMode="stateHidden" />
         <activity android:name=".StreamsActivity" />
         <activity android:name=".SettingsActivity" />
         <activity android:name=".SimilarActivity" />

@@ -1,0 +1,174 @@
+package com.prochak.mediahub
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.os.Looper
+import android.widget.FrameLayout
+import java.io.File
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val TV = "w960dp-h540dp-land-television-xhdpi"
+private const val PHONE = "w411dp-h891dp-port-xhdpi"
+
+/** Draws each screen with made-up titles, to app/build/screenshots. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class ScreensTest {
+    private val names = listOf("The Long Night", "Harbour Lights", "Second Orbit", "Paper Kingdom",
+        "Northbound", "The Quiet Year", "Glass Harvest", "Last Signal", "Summer of Foxes", "Iron Coast")
+
+    private fun results(tv: Boolean) = names.mapIndexed { i, n ->
+        """{"id":${i + 1},"media_type":"${if (tv) "tv" else "movie"}","${if (tv) "name" else "title"}":"$n",
+        "${if (tv) "first_air_date" else "release_date"}":"20${12 + i}-03-01","vote_average":${6.1 + i * 0.3},
+        "poster_path":"/p$i.jpg","backdrop_path":"/b$i.jpg","original_language":"en",
+        "overview":"When the last ferry fails to return, a harbour pilot has one night to find out what the town has been keeping from her, and who is prepared to pay to keep it that way."}"""
+    }.joinToString(",", "[", "]")
+
+    private fun reply(url: String): String? = when {
+        "torrentio" in url -> """{"streams":[
+            {"url":"https://x.test/a.mkv","name":"[TB+] Torrentio 4k DV HDR","title":"Harbour.Lights.2019.2160p.DV.HDR10+.WEB-DL-GRP.mkv 💾 22.4 GB"},
+            {"url":"https://x.test/b.mkv","name":"[TB+] Torrentio 4k","title":"Harbour.Lights.2019.2160p.HDR.BluRay.ITA.ENG-OTHER.mkv 💾 18.1 GB"},
+            {"url":"https://x.test/c.mkv","name":"[TB+] Torrentio 1080p","title":"Harbour.Lights.2019.1080p.WEB-DL-GRP.mkv 💾 4.2 GB"}]}"""
+        "aio" in url -> """{"streams":[]}"""
+        "mdblist" in url -> """{"ratings":[{"source":"imdb","value":8.3},{"source":"tomatoes","value":91}]}"""
+        "omdbapi" in url -> """{"Response":"True","Episodes":[{"Episode":"1","imdbRating":"8.8"},{"Episode":"2","imdbRating":"9.1"}]}"""
+        "cinemeta" in url -> """{"meta":{"imdbRating":"8.0","videos":[]}}"""
+        "theintrodb" in url -> "{}"
+        "external_ids" in url -> """{"imdb_id":"tt1"}"""
+        "/season/" in url -> """{"episodes":[${(1..6).joinToString(",") {
+            """{"episode_number":$it,"name":"${names[it]}","air_date":"2021-0$it-01","vote_average":7.4,"runtime":48,
+            "still_path":"/s$it.jpg","overview":"A message arrives from the mainland and the crew must choose who to trust."}"""
+        }}]}"""
+        "credits" in url -> """{"id":1,"name":"Harbour Lights","title":"Harbour Lights","runtime":128,"episode_run_time":[48],
+            "genres":[{"name":"Drama"},{"name":"Mystery"}],"credits":{"cast":[{"name":"Ada Moreno"},{"name":"Jonas Reed"},{"name":"Mei Tan"}]}}"""
+        Regex("/tv/\\d+\\?").containsMatchIn(url) -> """{"seasons":[{"season_number":1,"name":"Season 1","episode_count":6},{"season_number":2,"name":"Season 2","episode_count":6}]}"""
+        "/tv" in url -> """{"results":${results(true)}}"""
+        else -> """{"results":${results(false)}}"""
+    }
+
+    private fun picture(key: String): Bitmap {
+        val wide = key.startsWith("w1280") || key.startsWith("w500")
+        val bitmap = Bitmap.createBitmap(if (wide) 640 else 200, if (wide) 360 else 300, Bitmap.Config.ARGB_8888)
+        val hue = (key.hashCode() and 0xffff) % 360f
+        val paint = Paint()
+        paint.shader = LinearGradient(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(),
+            Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.75f)), Color.HSVToColor(floatArrayOf((hue + 60) % 360, 0.6f, 0.25f)),
+            Shader.TileMode.CLAMP)
+        Canvas(bitmap).drawPaint(paint)
+        return bitmap
+    }
+
+    @Before fun setUp() {
+        Api.fake = ::reply
+        Ui.fakeImage = ::picture
+        val app = RuntimeEnvironment.getApplication()
+        Settings.set(app, "tmdb_api_key", "0123456789012345678901234567890x")
+        Settings.set(app, "torbox_key", "k")
+        Settings.set(app, "mdblist_api_key", "k")
+        val title = Title(2, true, "Harbour Lights", "2019", 7.9, "/p1.jpg", "en", "/b1.jpg", "A harbour town keeps a secret.")
+        Library.save(app, Watched(title, 1, 2, "Second Orbit", 900_000, 2_800_000))
+        Library.save(app, Watched(title.copy(id = 4, tv = false, name = "Paper Kingdom", backdrop = "/b4.jpg"), -1, -1, "", 3_000_000, 7_000_000))
+    }
+
+    private fun settle() {
+        repeat(40) {
+            Thread.sleep(50)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    private fun save(activity: Activity, name: String) {
+        val view = activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        val folder = File("build/screenshots").apply { mkdirs() }
+        File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun shoot(screen: Class<out Activity>, name: String, intent: Intent.() -> Unit = {},
+                      then: (Activity) -> Unit = {}) {
+        for ((device, qualifiers) in listOf("tv" to TV, "phone" to PHONE)) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            val start = Intent(RuntimeEnvironment.getApplication(), screen).apply(intent)
+            val controller = Robolectric.buildActivity(screen, start).setup()
+            settle()
+            then(controller.get())
+            settle()
+            save(controller.get(), "$name-$device")
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private val film = Title(2, false, "Harbour Lights", "2019", 7.9, "/p1.jpg", "en", "/b1.jpg",
+        "When the last ferry fails to return, a harbour pilot has one night to find out what the town has been keeping from her.")
+
+    @Test fun home() = shoot(MainActivity::class.java, "1-home")
+
+    @Test fun search() {
+        Settings.addSearch(RuntimeEnvironment.getApplication(), "harbour")
+        shoot(SearchActivity::class.java, "2-search", then = {
+            val input = it.findViewById<android.widget.EditText>(1)
+            input.setText("har")
+        })
+    }
+
+    @Test fun filmDetails() = shoot(DetailsActivity::class.java, "3-film", { putTitle(film) })
+
+    @Test fun showDetails() = shoot(DetailsActivity::class.java, "4-show", { putTitle(film.copy(tv = true)) })
+
+    @Test fun streams() = shoot(StreamsActivity::class.java, "5-streams", { putTitle(film) })
+
+    @Test fun settings() = shoot(SettingsActivity::class.java, "6-settings")
+
+    @Test fun similar() = shoot(SimilarActivity::class.java, "7-similar", { putTitle(film) })
+
+    @Test fun playerControls() {
+        for ((device, qualifiers) in listOf("tv" to TV, "phone" to "w891dp-h411dp-land-xhdpi")) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = controller.get()
+            val controls = PlayerControls(activity, object : PlayerActions {
+                override fun playPause() = Unit
+                override fun seekTo(position: Long) = Unit
+                override fun seekBy(amount: Long) = Unit
+                override fun audio() = Unit
+                override fun subtitles() = Unit
+                override fun speed() = Unit
+                override fun picture() = Unit
+                override fun nextEpisode() = Unit
+                override fun similar() = Unit
+                override fun info() = Unit
+                override fun back() = Unit
+                override fun visibility(visible: Boolean) = Unit
+            })
+            activity.setContentView(FrameLayout(activity).apply {
+                setBackgroundColor(0xFF2A3040.toInt())
+                addView(controls)
+            })
+            controls.names("Harbour Lights", "S01E02 · Second Orbit", episode = true, known = true)
+            controls.show()
+            controls.update(900_000, 2_800_000, 1_200_000, isPlaying = true, buffering = false,
+                segments = listOf(Segment("intro", 60_000, 150_000), Segment("credits", 2_650_000, null)))
+            settle()
+            save(activity, "8-player-$device")
+            controls.choose("Subtitles", listOf("Off", "English", "English · SDH", "French"), 1) {}
+            shadowOf(Looper.getMainLooper()).idle()
+            save(activity, "9-player-list-$device")
+        }
+    }
+}

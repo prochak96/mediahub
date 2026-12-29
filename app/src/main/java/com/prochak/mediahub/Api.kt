@@ -16,11 +16,18 @@ import org.json.JSONObject
 data class Title(
     val id: Int, val tv: Boolean, val name: String, val year: String,
     val rating: Double, val poster: String?, val language: String,
+    val backdrop: String? = null, val overview: String = "",
 )
+
+/** What the details page shows beyond the title itself. */
+data class Detail(val title: Title, val runtime: Int, val genres: List<String>, val cast: List<String>)
 
 data class Season(val number: Int, val name: String, val episodes: Int)
 
-data class Episode(val number: Int, val name: String, val aired: String, val rating: Double = 0.0) {
+data class Episode(
+    val number: Int, val name: String, val aired: String, val rating: Double = 0.0,
+    val overview: String = "", val still: String? = null, val runtime: Int = 0,
+) {
     val available: Boolean get() = aired.isNotEmpty() && aired <= LocalDate.now().toString()
 }
 
@@ -28,6 +35,9 @@ data class Episode(val number: Int, val name: String, val aired: String, val rat
 object Api {
     private val pool = Executors.newFixedThreadPool(6)
     private val main = Handler(Looper.getMainLooper())
+
+    /** Screenshot tests answer requests here instead of going to the network. */
+    @Volatile var fake: ((String) -> String?)? = null
 
     fun <T> load(work: () -> T, done: (Result<T>) -> Unit) {
         pool.execute {
@@ -37,6 +47,7 @@ object Api {
     }
 
     private fun get(url: String, auth: String? = null, timeout: Int = 30_000): JSONObject {
+        fake?.let { return JSONObject(it(url) ?: throw IOException("HTTP 404")) }
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000
@@ -74,7 +85,23 @@ object Api {
         rating = o.optDouble("vote_average", 0.0),
         poster = text(o, "poster_path").ifEmpty { null },
         language = text(o, "original_language").ifEmpty { "en" },
+        backdrop = text(o, "backdrop_path").ifEmpty { null },
+        overview = text(o, "overview"),
     )
+
+    /** A home row, such as "/trending/movie/week". */
+    fun list(context: Context, path: String, tv: Boolean): List<Title> =
+        objects(tmdb(context, path).optJSONArray("results")).map { title(it, kind(tv)) }
+
+    fun detail(context: Context, tv: Boolean, id: Int): Detail {
+        val o = tmdb(context, "/${kind(tv)}/$id?append_to_response=credits")
+        val runtime = if (tv) o.optJSONArray("episode_run_time")?.optInt(0) ?: 0 else o.optInt("runtime")
+        return Detail(
+            title(o, kind(tv)), runtime,
+            objects(o.optJSONArray("genres")).map { text(it, "name") }.take(3),
+            objects(o.optJSONObject("credits")?.optJSONArray("cast")).map { text(it, "name") }.take(5),
+        )
+    }
 
     private fun kind(tv: Boolean) = if (tv) "tv" else "movie"
 
@@ -153,7 +180,8 @@ object Api {
             .map {
                 Episode(
                     it.getInt("episode_number"), text(it, "name"), text(it, "air_date"),
-                    it.optDouble("vote_average", 0.0),
+                    it.optDouble("vote_average", 0.0), text(it, "overview"),
+                    text(it, "still_path").ifEmpty { null }, it.optInt("runtime"),
                 )
             }
 
