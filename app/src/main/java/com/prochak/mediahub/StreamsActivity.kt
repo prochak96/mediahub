@@ -74,6 +74,7 @@ class StreamsActivity : Activity() {
             topMargin = if (wide) 0 else Ui.dp(this@StreamsActivity, 16)
             marginStart = Ui.dp(this@StreamsActivity, 6)
         })
+        links.clipChildren = true
         links.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false

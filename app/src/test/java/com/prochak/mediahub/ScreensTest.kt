@@ -9,6 +9,9 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ScrollView
 import android.widget.FrameLayout
 import java.io.File
 import org.junit.Before
@@ -40,6 +43,9 @@ class ScreensTest {
     }.joinToString(",", "[", "]")
 
     private fun reply(url: String): String? = when {
+        "torrentio" in url && many -> """{"streams":[${(1..14).joinToString(",") {
+            """{"url":"https://x.test/$it.mkv","name":"[TB+] Torrentio 1080p","title":"Harbour.Lights.2019.1080p.$it.mkv 💾 $it GB"}"""
+        }}]}"""
         "torrentio" in url -> """{"streams":[
             {"url":"https://x.test/a.mkv","name":"[TB+] Torrentio 4k DV HDR","title":"Harbour.Lights.2019.2160p.DV.HDR10+.WEB-DL-GRP.mkv 💾 22.4 GB"},
             {"url":"https://x.test/b.mkv","name":"[TB+] Torrentio 4k","title":"Harbour.Lights.2019.2160p.HDR.BluRay.ITA.ENG-OTHER.mkv 💾 18.1 GB"},
@@ -118,6 +124,22 @@ class ScreensTest {
         "When the last ferry fails to return, a harbour pilot has one night to find out what the town has been keeping from her.")
 
     @Test fun home() = shoot(MainActivity::class.java, "1-home")
+
+    /** Rows scrolled part of the way must not cover what is above them. */
+    @Test fun homeScrolled() = shoot(MainActivity::class.java, "1-home-scrolled", then = ::scroll)
+
+    @Test fun streamsScrolled() {
+        many = true
+        shoot(StreamsActivity::class.java, "5-streams-scrolled", { putTitle(film) }, ::scroll)
+    }
+
+    private var many = false
+
+    private fun scroll(activity: Activity) {
+        fun find(view: View): ScrollView? = view as? ScrollView
+            ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        find(activity.window.decorView)!!.scrollBy(0, (260 * activity.resources.displayMetrics.density).toInt())
+    }
 
     @Test fun search() {
         Settings.addSearch(RuntimeEnvironment.getApplication(), "harbour")

@@ -33,6 +33,8 @@ class MainActivity : Activity() {
 
         val page = Ui.column(this)
         page.fitsSystemWindows = true
+        // the scrolling rows must stay inside their own area
+        page.clipChildren = true
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
 
         val bar = Ui.line(this)
@@ -47,7 +49,7 @@ class MainActivity : Activity() {
         tab("Open link", LinkActivity::class.java)
         page.addView(bar)
 
-        // the focused title, kept on screen while the rows below scroll
+        // the focused title: fixed above the rows on a TV, scrolling with them on a phone
         val about = Ui.column(this)
         about.gravity = android.view.Gravity.BOTTOM
         about.setPadding(side, 0, side, Ui.dp(this, 8))
@@ -66,9 +68,14 @@ class MainActivity : Activity() {
         ) {
             about.addView(heroButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         }
-        page.addView(about, LinearLayout.LayoutParams(-1, 0, if (wide) 0.9f else 0.8f))
 
         val rows = Ui.column(this)
+        if (wide) {
+            page.addView(about, LinearLayout.LayoutParams(-1, 0, 0.9f))
+        } else {
+            val height = Ui.dp(this, resources.configuration.screenHeightDp * 2 / 5)
+            rows.addView(about, LinearLayout.LayoutParams(-1, height))
+        }
         watching = Ui.column(this)
         mine = Ui.column(this)
         shelves = Ui.column(this)
@@ -78,7 +85,7 @@ class MainActivity : Activity() {
         page.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(rows)
-        }, LinearLayout.LayoutParams(-1, 0, 1.1f))
+        }, LinearLayout.LayoutParams(-1, 0, if (wide) 1.1f else 1f).apply { topMargin = Ui.dp(this@MainActivity, 8) })
         setContentView(root)
     }
 

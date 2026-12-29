@@ -252,6 +252,7 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
         panel.setPadding(Ui.dp(context, 20), Ui.dp(context, 24), Ui.dp(context, 20), Ui.dp(context, 24))
         panel.setBackgroundColor(0xF5161A23.toInt())
         panel.isClickable = true
+        panel.clipChildren = true
         panel.visibility = View.GONE
         addView(panel, LayoutParams(Ui.dp(context, 320), -1, Gravity.END))
 
