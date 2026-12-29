@@ -33,6 +33,7 @@ interface PlayerActions {
     fun picture()
     fun nextEpisode()
     fun similar()
+    fun xray()
     fun info()
     fun back()
     fun visibility(visible: Boolean)
@@ -165,6 +166,7 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
     private val play = round(64) { actions.playPause() }
     private val next: TextView
     private val similar: TextView
+    private val xray: TextView
 
     private val panel = Ui.column(context)
     private var panelOpener: View? = null
@@ -230,6 +232,7 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
             buttons.addView(Ui.space(context, view, end = 10))
             return view
         }
+        xray = button("X-Ray") { actions.xray() }
         button("Audio") { actions.audio() }
         button("Subtitles") { actions.subtitles() }
         button("Speed") { actions.speed() }
@@ -259,6 +262,7 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
         overlay.visibility = View.GONE
         next.visibility = View.GONE
         similar.visibility = View.GONE
+        xray.visibility = View.GONE
         // a touch outside the buttons puts them away
         overlay.setOnClickListener { hide() }
     }
@@ -300,6 +304,7 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
         subheading.text = detail
         next.visibility = if (episode) View.VISIBLE else View.GONE
         similar.visibility = if (known) View.VISIBLE else View.GONE
+        xray.visibility = if (known) View.VISIBLE else View.GONE
     }
 
     fun update(position: Long, duration: Long, buffered: Long, isPlaying: Boolean, buffering: Boolean,

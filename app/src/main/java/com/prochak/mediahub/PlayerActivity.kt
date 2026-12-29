@@ -44,11 +44,14 @@ class PlayerActivity : Activity(), PlayerActions {
     private lateinit var extras: PlayerExtras
     private lateinit var controls: PlayerControls
     private var ticks = 0
+    private lateinit var cast: XRayPanel
+    private var resumeAfterCast = false
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
             player?.let {
-                extras.tick(it)
+                // nothing may pop up, or take the remote, while X-Ray is open
+                if (!cast.isOpen) extras.tick(it)
                 draw()
                 // keep the place now and then, in case the app is closed abruptly
                 if (++ticks % 20 == 0) remember()
@@ -85,6 +88,10 @@ class PlayerActivity : Activity(), PlayerActions {
         root.addView(controls)
         setContentView(root)
         extras = PlayerExtras(this, view, root, controls) { remember() }
+        cast = XRayPanel(this) { closeCast() }
+        val narrow = resources.configuration.screenWidthDp < 500
+        val panelWidth = if (narrow) -1 else (380 * resources.displayMetrics.density).toInt()
+        root.addView(cast, FrameLayout.LayoutParams(panelWidth, -1, Gravity.END))
         root.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         view.setOnClickListener { controls.show() }
     }
@@ -164,6 +171,8 @@ class PlayerActivity : Activity(), PlayerActions {
     override fun onStop() {
         super.onStop()
         handler.removeCallbacks(ticker)
+        // left open, it would still be there over a restarted player
+        cast.close()
         remember()
         player?.let { position = it.currentPosition; it.release() }
         player = null
@@ -172,6 +181,7 @@ class PlayerActivity : Activity(), PlayerActions {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         remember()
+        cast.close()
         setIntent(intent)
         position = 0
         extras.reset()
@@ -299,6 +309,22 @@ class PlayerActivity : Activity(), PlayerActions {
         }
     }
 
+    /** Pauses and lists who is in this; playback carries on when it is closed. */
+    override fun xray() {
+        if (titleId == 0) return
+        resumeAfterCast = player?.playWhenReady == true
+        player?.playWhenReady = false
+        controls.hide()
+        cast.open(season >= 0, titleId, season, episode)
+    }
+
+    private fun closeCast(resume: Boolean = resumeAfterCast) {
+        if (!cast.isOpen) return
+        cast.close()
+        if (resume) player?.playWhenReady = true
+        controls.show()
+    }
+
     override fun nextEpisode() = extras.nextNow()
 
     override fun similar() = extras.openSimilar()
@@ -317,6 +343,14 @@ class PlayerActivity : Activity(), PlayerActions {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         val key = event.keyCode
+        if (cast.isOpen) {
+            when (key) {
+                KeyEvent.KEYCODE_BACK -> if (event.action == KeyEvent.ACTION_UP && !cast.back()) closeCast()
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) closeCast(resume = true)
+                else -> return super.dispatchKeyEvent(event)
+            }
+            return true
+        }
         when (key) {
             KeyEvent.KEYCODE_MENU -> {
                 if (!down) info()

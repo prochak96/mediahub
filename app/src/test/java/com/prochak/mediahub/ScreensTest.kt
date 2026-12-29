@@ -42,7 +42,22 @@ class ScreensTest {
         "overview":"When the last ferry fails to return, a harbour pilot has one night to find out what the town has been keeping from her, and who is prepared to pay to keep it that way."}"""
     }.joinToString(",", "[", "]")
 
+    private val people = """[{"id":1,"name":"Ada Moreno","character":"Nell Ashby","profile_path":"/c1.jpg"},
+        {"id":2,"name":"Jonas Reed","character":"Harbourmaster Cole","profile_path":"/c2.jpg"},
+        {"id":3,"name":"Mei Tan","character":"Dr. Lin","profile_path":"/c3.jpg"},
+        {"id":4,"name":"Sam Okafor","character":"Ferry captain","profile_path":"/c4.jpg"}]"""
+
+    private val article = "Intro.\\n\\n== Production ==\\nThe harbour scenes were filmed over six weeks in a working fishing port. The crew built the ferry deck on a disused slipway near the town."
+
     private fun reply(url: String): String? = when {
+        "wikipedia" in url && "list=search" in url -> """{"query":{"search":[{"title":"Harbour Lights (film)"}]}}"""
+        "wikipedia" in url -> """{"query":{"pages":[{"extract":"$article"}]}}"""
+        "/person/" in url -> """{"name":"Ada Moreno","birthday":"1990-04-02","place_of_birth":"Lisbon, Portugal",
+            "biography":"Ada Moreno is an actor known for quiet, watchful roles on stage and screen.","profile_path":"/c1.jpg",
+            "combined_credits":{"cast":[{"id":7,"media_type":"movie","title":"Northbound","release_date":"2018-01-01","character":"Rae","vote_count":900}]}}"""
+        "/movie/" in url && "credits" in url -> """{"id":2,"title":"Harbour Lights","release_date":"2019-03-01","runtime":128,
+            "vote_average":7.9,"overview":"A harbour town keeps a secret.","genres":[{"name":"Drama"},{"name":"Mystery"}],
+            "credits":{"cast":$people,"crew":[{"job":"Director","name":"Iris Vale"}]}}"""
         "torrentio" in url && many -> """{"streams":[${(1..14).joinToString(",") {
             """{"url":"https://x.test/$it.mkv","name":"[TB+] Torrentio 1080p","title":"Harbour.Lights.2019.1080p.$it.mkv 💾 $it GB"}"""
         }}]}"""
@@ -159,6 +174,30 @@ class ScreensTest {
 
     @Test fun similar() = shoot(SimilarActivity::class.java, "7-similar", { putTitle(film) })
 
+    @Test fun xray() {
+        for ((device, qualifiers) in listOf("tv" to TV, "phone" to PHONE)) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = controller.get()
+            val panel = XRayPanel(activity) {}
+            activity.setContentView(FrameLayout(activity).apply {
+                setBackgroundColor(0xFF2A3040.toInt())
+                val width = if (device == "phone") -1 else (380 * resources.displayMetrics.density).toInt()
+                addView(panel, FrameLayout.LayoutParams(width, -1, android.view.Gravity.END))
+            })
+            panel.open(false, 2, -1, -1)
+            settle()
+            save(activity, "10-xray-cast-$device")
+            panel.show(1)
+            settle()
+            save(activity, "11-xray-trivia-$device")
+            panel.show(2)
+            settle()
+            save(activity, "12-xray-info-$device")
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun playerControls() {
         for ((device, qualifiers) in listOf("tv" to TV, "phone" to "w891dp-h411dp-land-xhdpi")) {
             RuntimeEnvironment.setQualifiers(qualifiers)
@@ -174,6 +213,7 @@ class ScreensTest {
                 override fun picture() = Unit
                 override fun nextEpisode() = Unit
                 override fun similar() = Unit
+                override fun xray() = Unit
                 override fun info() = Unit
                 override fun back() = Unit
                 override fun visibility(visible: Boolean) = Unit

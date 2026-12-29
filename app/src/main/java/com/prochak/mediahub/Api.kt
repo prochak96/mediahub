@@ -46,7 +46,7 @@ object Api {
         }
     }
 
-    private fun get(url: String, auth: String? = null, timeout: Int = 30_000): JSONObject {
+    fun get(url: String, auth: String? = null, timeout: Int = 30_000): JSONObject {
         fake?.let { return JSONObject(it(url) ?: throw IOException("HTTP 404")) }
         val c = URL(url).openConnection() as HttpURLConnection
         try {
@@ -64,9 +64,9 @@ object Api {
         }
     }
 
-    private fun encode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    fun encode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-    private fun tmdb(context: Context, path: String): JSONObject {
+    fun tmdb(context: Context, path: String): JSONObject {
         val key = Settings.get(context, "tmdb_api_key")
         if (key.isEmpty()) throw IOException("Add your TMDB key in Settings")
         val url = "https://api.themoviedb.org/3$path"
@@ -78,7 +78,7 @@ object Api {
 
     private fun text(o: JSONObject, key: String) = if (o.isNull(key)) "" else o.optString(key)
 
-    private fun title(o: JSONObject, type: String) = Title(
+    fun title(o: JSONObject, type: String) = Title(
         id = o.getInt("id"), tv = type == "tv",
         name = text(o, if (type == "tv") "name" else "title"),
         year = text(o, if (type == "tv") "first_air_date" else "release_date").take(4),

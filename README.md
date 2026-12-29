@@ -10,6 +10,8 @@ A media app for Google TV.
 - Home with artwork, Continue watching and My list; details pages with episodes
 - Player with its own controls: seek bar, audio and subtitle tracks, speed,
   picture fit, resume, and an Info button for the formats in use
+- X-Ray in the player: cast with character names, actor pages, trivia from
+  Wikipedia and details. It lists everyone credited; there is no face scanning
 - IMDb and Rotten Tomatoes ratings (TMDB's when there is no IMDb rating), and
   IMDb episode ratings
 - Skip intro, recap and credits buttons; optional auto-skip
