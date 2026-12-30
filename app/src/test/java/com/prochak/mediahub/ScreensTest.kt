@@ -170,6 +170,36 @@ class ScreensTest {
         })
     }
 
+    @Test fun tvSearchIsSelectableWithoutTmdbOrHomeRows() {
+        RuntimeEnvironment.setQualifiers(TV)
+        Settings.set(RuntimeEnvironment.getApplication(), "tmdb_api_key", "")
+        val original = Api.fake
+        Api.fake = { url ->
+            if ("cinemeta" in url && "/catalog/" in url && "search=" !in url)
+                throw java.io.IOException("Catalogue blocked")
+            original?.invoke(url)
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val input = activity.findViewById<android.widget.EditText>(1)
+            org.junit.Assert.assertTrue(input.isEnabled && input.isFocusable)
+            org.junit.Assert.assertTrue(input.requestFocus())
+            input.setText("harbour")
+            settle()
+            org.junit.Assert.assertTrue(input.hasFocus())
+            fun visibleText(v: View): Boolean {
+                if (v.visibility != View.VISIBLE) return false
+                if (v is android.widget.TextView && v.text.toString() == "Catalogue 2") return true
+                return v is ViewGroup && (0 until v.childCount).any { visibleText(v.getChildAt(it)) }
+            }
+            org.junit.Assert.assertTrue(visibleText(activity.window.decorView))
+        } finally {
+            controller.pause().stop().destroy()
+            Api.fake = original
+        }
+    }
+
     @Test fun showWithoutTmdb() {
         blocked = true
         shoot(DetailsActivity::class.java, "8-show-no-tmdb", { putTitle(film.copy(id = -1, tv = true)) })

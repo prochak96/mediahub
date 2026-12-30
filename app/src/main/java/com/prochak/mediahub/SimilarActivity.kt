@@ -80,12 +80,25 @@ class SimilarActivity : Activity() {
         list.addView(results)
         results.addView(Ui.space(this, Ui.text(this, "Loading…", 14f, Ui.DIM), top = 16))
         Api.load({
-            if (chosen == null) Api.recommendations(this, tv, id) else Api.similarIn(this, tv, id, chosen)
+            if (chosen == null) Api.recommendations(this, tv, id) to false
+            else try {
+                Api.similarIn(this, tv, id, chosen) to false
+            } catch (e: java.io.IOException) {
+                // Cinemeta can offer genre recommendations, not a reliable language filter.
+                Api.recommendations(this, tv, id) to true
+            }
         }) { reply ->
             if (mine != request || isDestroyed) return@load
             results.removeAllViews()
-            val titles = reply.getOrElse { note(it.message ?: "Request failed"); return@load }
-            if (titles.isEmpty()) note(language?.let { "No similar $it titles found." } ?: "No recommendations found.")
+            val (titles, fallback) = reply.getOrElse { note(it.message ?: "Request failed"); return@load }
+            if (fallback) {
+                first.text = "Choose language"
+                list.addView(Ui.space(this, Ui.text(this,
+                    "Language filtering needs TMDB. Showing general recommendations.", 14f, Ui.DIM), top = 12),
+                    list.indexOfChild(results))
+            }
+            if (titles.isEmpty()) note(if (fallback) "No recommendations found." else
+                language?.let { "No similar $it titles found." } ?: "No recommendations found.")
             else Ui.grid(this, results, titles) { Ui.open(this, it) }
         }
     }

@@ -10,6 +10,14 @@ import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import org.json.JSONException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -39,6 +47,54 @@ object Api {
     private val pool = Executors.newFixedThreadPool(8)
     private val main = Handler(Looper.getMainLooper())
 
+    // DNS and TLS may block longer than HttpURLConnection's socket timeouts.
+    // Isolate each metadata provider and bound the wait, including DNS/queue time.
+    private fun metadataPool(workers: Int = 8) = ThreadPoolExecutor(
+        0, workers, 30L, TimeUnit.SECONDS, SynchronousQueue<Runnable>()
+    )
+    private val tmdbPool = metadataPool()
+    private val cinePool = metadataPool()
+    private val searchTmdbPool = metadataPool(4)
+    private val searchCinePool = metadataPool(4)
+    // Do not queue interactive searches behind shelves, ratings or stream requests.
+    // Keep only the newest pending query if both search workers are occupied.
+    private val searchPool = ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS, LinkedBlockingDeque<Runnable>(1),
+        ThreadPoolExecutor.DiscardOldestPolicy()
+    )
+
+    private fun <T> bounded(executor: ThreadPoolExecutor, millis: Long, work: () -> T): T {
+        val future = try {
+            executor.submit<T> { work() }
+        } catch (e: RejectedExecutionException) {
+            throw IOException("Metadata service busy")
+        }
+        try {
+            return future.get(millis, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            throw IOException("Metadata request timed out")
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw IOException("Metadata request interrupted")
+        } catch (e: ExecutionException) {
+            when (val cause = e.cause) {
+                is IOException -> throw cause
+                is JSONException -> throw IOException("Invalid metadata response")
+                else -> throw IOException("Metadata request failed")
+            }
+        }
+    }
+
+    fun loadSearch(context: Context, words: String, done: (Result<List<Title>>) -> Unit): java.util.concurrent.Future<*> {
+        searchPool.purge()
+        return searchPool.submit(Runnable {
+            val result = runCatching { search(context, words) }
+            if (!Thread.currentThread().isInterrupted) main.post { done(result) }
+        })
+    }
+
     /** Screenshot tests answer requests here instead of going to the network. */
     @Volatile var fake: ((String) -> String?)? = null
 
@@ -52,6 +108,9 @@ object Api {
     /** After a failure TMDB is left alone for a while, so nothing sits waiting on it. */
     @Volatile private var downUntil = 0L
     val tmdbDown: Boolean get() = System.currentTimeMillis() < downUntil
+
+    /** A manual retry or changed credentials can probe immediately. */
+    fun retryTmdb() { downUntil = 0L }
 
     /** Names of titles seen, for finding one on Cinemeta by name. */
     private val names = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
@@ -88,36 +147,40 @@ object Api {
 
     fun encode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-    fun tmdb(context: Context, path: String): JSONObject {
+    fun tmdb(context: Context, path: String, interactive: Boolean = false): JSONObject {
         val key = Settings.get(context, "tmdb_api_key")
-        if (key.isEmpty()) throw IOException("Add your TMDB key in Settings")
-        // a title found through Cinemeta has no TMDB number
+        if (key.isEmpty()) throw TmdbUnreachable()
+        // A Cinemeta title has no TMDB number.
         if (Regex("/(movie|tv)/-\\d").containsMatchIn(path)) throw IOException("This needs TMDB")
         if (tmdbDown) throw TmdbUnreachable()
         val url = "https://api.themoviedb.org/3$path"
         try {
-            return if (key.length == 32) get(url + (if ('?' in url) "&" else "?") + "api_key=$key", timeout = 10_000, connect = 5_000)
-            else get(url, "Bearer $key", 10_000, 5_000)
+            return bounded(if (interactive) searchTmdbPool else tmdbPool, 3_500) {
+                val reply = if (key.length == 32) get(url + (if ('?' in url) "&" else "?") + "api_key=$key", timeout = 3_000, connect = 2_500)
+                else get(url, "Bearer $key", 3_000, 2_500)
+                if (!reply.optBoolean("success", true)) throw IOException("TMDB refused the request")
+                reply
+            }
         } catch (e: IOException) {
-            val message = e.message.orEmpty()
-            if (message.startsWith("HTTP ") && !message.startsWith("HTTP 5")) throw e
+            if (Thread.currentThread().isInterrupted) throw e
+            // A blocked ISP may return an HTML body, 403/451, or stall indefinitely.
+            // Missing individual resources aren't evidence that the whole service is down.
+            if (e.message == "HTTP 404" || e.message == "HTTP 400") throw e
             downUntil = System.currentTimeMillis() + 3 * 60_000
             throw TmdbUnreachable()
         }
     }
 
-    /** Whether TMDB answers. A refusal, such as a bad key, still counts as an answer. */
-    fun checkTmdb(context: Context): Boolean {
-        runCatching { tmdb(context, "/configuration") }
-        return !tmdbDown
-    }
+    /** Whether the service actually answered successfully, not just refused the request. */
+    fun checkTmdb(context: Context): Boolean =
+        runCatching { tmdb(context, "/configuration") }.isSuccess
 
     /** TMDB for its own titles, Cinemeta for the rest or when TMDB is out of reach. */
     private fun <T> either(context: Context, tv: Boolean, id: Int, tmdb: () -> T, other: (String) -> T): T {
         if (id >= 0) {
             try {
                 return tmdb()
-            } catch (e: TmdbUnreachable) {
+            } catch (e: IOException) {
                 // on to Cinemeta
             }
         }
@@ -142,8 +205,16 @@ object Api {
         }
     }
 
-    private fun catalog(context: Context, path: String, tv: Boolean): List<Title> =
-        familiar(context, Cinemeta.titles(get(Cinemeta.BASE + path, timeout = 15_000), tv))
+    private fun cineGet(path: String, interactive: Boolean = false): JSONObject =
+        bounded(if (interactive) searchCinePool else cinePool, 5_000) {
+            get(Cinemeta.BASE + path, timeout = 4_000, connect = 3_000)
+        }
+
+    private fun catalog(context: Context, path: String, tv: Boolean, interactive: Boolean = false): List<Title> {
+        val reply = cineGet(path, interactive)
+        if (reply.optJSONArray("metas") == null) throw IOException("Cinemeta catalogue unavailable")
+        return familiar(context, Cinemeta.titles(reply, tv))
+    }
 
     private fun objects(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
 
@@ -160,13 +231,26 @@ object Api {
         overview = text(o, "overview"),
     )
 
+    private fun tmdbResults(reply: JSONObject): JSONArray =
+        reply.optJSONArray("results") ?: run {
+            downUntil = System.currentTimeMillis() + 3 * 60_000
+            throw TmdbUnreachable()
+        }
+
     /** A home row, such as "/trending/movie/week". */
     fun list(context: Context, path: String, tv: Boolean): List<Title> =
         if (path.startsWith("/catalog/")) catalog(context, path, tv)
-        else objects(tmdb(context, path).optJSONArray("results")).map { title(it, kind(tv)) }
+        else {
+            val reply = tmdb(context, path)
+            val items = tmdbResults(reply)
+            objects(items).map { title(it, kind(tv)) }
+        }
 
     fun detail(context: Context, tv: Boolean, id: Int): Detail =
-        either(context, tv, id, { tmdbDetail(context, tv, id) }) { Cinemeta.detail(meta(tv, it), tv) }
+        either(context, tv, id, { tmdbDetail(context, tv, id) }) {
+            val detail = Cinemeta.detail(meta(tv, it), tv)
+            detail.copy(title = detail.title.copy(id = id))
+        }
 
     private fun tmdbDetail(context: Context, tv: Boolean, id: Int): Detail {
         val o = tmdb(context, "/${kind(tv)}/$id?append_to_response=credits")
@@ -218,7 +302,7 @@ object Api {
 
     fun cinemeta(tv: Boolean, imdb: String): JSONObject {
         val path = "/meta/${if (tv) "series" else "movie"}/$imdb.json"
-        return metas.get(path) ?: get(Cinemeta.BASE + path, timeout = 15_000)
+        return metas.get(path) ?: cineGet(path)
             .also { if (it.has("meta")) metas.put(path, it) }
     }
 
@@ -253,9 +337,10 @@ object Api {
         val year = m?.groupValues?.get(2)
         val all = try {
             tmdbSearch(context, name)
-        } catch (e: TmdbUnreachable) {
+        } catch (e: IOException) {
+            if (Thread.currentThread().isInterrupted) throw e
             fun of(type: String) = runCatching {
-                catalog(context, "/catalog/$type/top/search=${encode(name)}.json", type == "series")
+                catalog(context, "/catalog/$type/top/search=${encode(name)}.json", type == "series", interactive = true)
             }
             val films = of("movie")
             val shows = of("series")
@@ -266,8 +351,9 @@ object Api {
     }
 
     private fun tmdbSearch(context: Context, name: String): List<Title> {
-        val reply = tmdb(context, "/search/multi?include_adult=false&query=" + encode(name))
-        val all = objects(reply.optJSONArray("results")).mapNotNull {
+        val reply = tmdb(context, "/search/multi?include_adult=false&query=" + encode(name), interactive = true)
+        val items = tmdbResults(reply)
+        val all = objects(items).mapNotNull {
             val type = it.optString("media_type")
             if (type != "movie" && type != "tv") return@mapNotNull null
             title(it, type)
@@ -304,7 +390,7 @@ object Api {
         val found = try {
             val reply = tmdb(context, "/${kind(tv)}/$id/external_ids")
             text(reply, "imdb_id").ifEmpty { throw IOException("No IMDb ID for this title") }
-        } catch (e: TmdbUnreachable) {
+        } catch (e: IOException) {
             findByName(tv, id) ?: throw e
         }
         saved.edit().putString("$tv:$id", found).apply()
@@ -315,7 +401,7 @@ object Api {
     private fun findByName(tv: Boolean, id: Int): String? {
         val (name, year) = names["$tv:$id"] ?: return null
         val type = if (tv) "series" else "movie"
-        val reply = get("${Cinemeta.BASE}/catalog/$type/top/search=${encode(name)}.json", timeout = 15_000)
+        val reply = cineGet("/catalog/$type/top/search=${encode(name)}.json")
         val match = Cinemeta.titles(reply, tv).firstOrNull {
             Cinemeta.same(it.name, name) && (year.isEmpty() || it.year == year)
         }

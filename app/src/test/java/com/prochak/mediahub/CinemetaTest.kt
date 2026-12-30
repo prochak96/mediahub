@@ -4,6 +4,7 @@ import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +53,69 @@ class CinemetaTest {
         assertEquals("1979", Api.search(app, "alien 1979").single().year)
         assertEquals(1, asked)
         assertEquals("tt0078748", Api.imdbId(app, false, -78748))
+    }
+
+    @Test fun noTmdbKeyStillAllowsSearchAndCatalogue() {
+        Settings.set(app, "tmdb_api_key", "")
+        assertFalse(Api.checkTmdb(app))
+        assertEquals("Alien", Api.search(app, "alien").first().name)
+        assertTrue(Api.list(app, "/catalog/movie/top.json", false).isNotEmpty())
+        assertEquals(0, asked)
+    }
+
+    @Test fun ispRefusalAndRateLimitUseCinemeta() {
+        for (status in listOf(401, 403, 429, 451, 503)) {
+            Api.reset()
+            Api.fake = { url ->
+                if ("themoviedb" in url) throw IOException("HTTP $status")
+                reply(url)
+            }
+            assertFalse(Api.checkTmdb(app))
+            assertTrue(Api.tmdbDown)
+            assertEquals("Alien", Api.search(app, "alien").first().name)
+        }
+    }
+
+    @Test fun htmlAndUnexpectedJsonUseCinemeta() {
+        for (body in listOf("<html>Access denied</html>", """{"blocked":true}""")) {
+            Api.reset()
+            Api.fake = { url -> if ("themoviedb" in url) body else reply(url) }
+            assertEquals("Alien", Api.search(app, "alien").first().name)
+            assertTrue(Api.tmdbDown)
+        }
+    }
+
+    @Test fun hungConnectionHasAnOverallDeadline() {
+        Api.fake = { url ->
+            if ("themoviedb" in url) {
+                Thread.sleep(20_000)
+                null
+            } else reply(url)
+        }
+        val started = System.nanoTime()
+        assertEquals("Alien", Api.search(app, "alien").first().name)
+        val millis = (System.nanoTime() - started) / 1_000_000
+        assertTrue("Fallback took $millis ms", millis < 10_000)
+        assertTrue(Api.tmdbDown)
+    }
+
+    @Test fun oneFailedCinemetaCatalogueDoesNotHideTheOther() {
+        Api.fake = { url ->
+            if ("/catalog/movie/" in url) throw IOException("Network error")
+            reply(url)
+        }
+        val titles = Api.search(app, "alien")
+        assertEquals(1, titles.size)
+        assertTrue(titles.single().tv)
+    }
+
+    @Test fun retryCanRecoverTmdb() {
+        assertFalse(Api.checkTmdb(app))
+        assertTrue(Api.tmdbDown)
+        Api.fake = { "{}" }
+        Api.retryTmdb()
+        assertTrue(Api.checkTmdb(app))
+        assertFalse(Api.tmdbDown)
     }
 
     @Test fun seasonsAndEpisodesComeFromCinemeta() {

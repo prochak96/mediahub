@@ -31,13 +31,10 @@ class MainActivity : Activity() {
     private lateinit var mine: LinearLayout
     private lateinit var shelves: LinearLayout
     private var hero: Title? = null
-    private var loadedFor = ""
+    private var loadedFor: String? = null
     /** Whether the rows came from Cinemeta because TMDB didn't answer. */
     private var fallback = false
-    /** Whether the search box only has the focus for want of anything else. */
-    private var parked = false
     private var filling = 0
-    private var placed = false
     private lateinit var input: EditText
     private lateinit var home: LinearLayout
     private lateinit var found: ScrollView
@@ -45,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var recent: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private var sequence = 0
+    private var pendingSearch: java.util.concurrent.Future<*>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +64,9 @@ class MainActivity : Activity() {
             id = 1 // keeps the text when the screen rotates
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setSingleLine()
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isEnabled = true
             setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10))
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
@@ -146,6 +147,9 @@ class MainActivity : Activity() {
             addView(rows)
         }, LinearLayout.LayoutParams(-1, 0, if (wide) 1.1f else 1f).apply { topMargin = Ui.dp(this@MainActivity, 8) })
         setContentView(root)
+        heroTitle.text = "Browse films and shows"
+        heroText.text = "Search or browse while the catalogue loads."
+        heroButton.visibility = View.GONE
 
         input.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) = changed()
@@ -160,7 +164,10 @@ class MainActivity : Activity() {
         }
         root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> showRecent() }
         // on a touch screen the box must not open the keyboard by itself
-        if (!television) {
+        if (television) {
+            // An empty/blocked catalogue must never leave the remote without a target.
+            input.requestFocus()
+        } else {
             root.isFocusableInTouchMode = true
             root.requestFocus()
         }
@@ -206,6 +213,7 @@ class MainActivity : Activity() {
     private fun changed() {
         handler.removeCallbacksAndMessages(null)
         sequence++
+        pendingSearch?.cancel(true)
         val words = query
         showRecent()
         if (words.isEmpty()) {
@@ -214,18 +222,24 @@ class MainActivity : Activity() {
             return
         }
         searching(true)
-        if (Settings.get(this, "tmdb_api_key").isEmpty()) return note("Add your keys in Settings to start.")
-        if (results.childCount == 0) note("Searching…")
+        note(if (words.length >= 2) "Searching…" else "Enter at least two characters.")
         if (words.length >= 2) handler.postDelayed({ search(words) }, 300)
     }
 
     private fun search(words: String) {
         if (words.isEmpty()) return
         val mine = ++sequence
-        Api.load({ Api.search(this, words) }) { reply ->
-            if (mine != sequence || isDestroyed) return@load
-            val titles = reply.getOrElse { return@load note(it.message ?: "Search failed") }
-            if (titles.isEmpty()) return@load note("No matches.")
+        searching(true)
+        note("Searching…")
+        pendingSearch?.cancel(true)
+        pendingSearch = Api.loadSearch(this, words) { reply ->
+            if (mine != sequence || isDestroyed) return@loadSearch
+            val titles = reply.getOrElse {
+                note("Search providers unavailable. Try again.")
+                results.addView(Ui.pill(this, "Retry search") { search(words) })
+                return@loadSearch
+            }
+            if (titles.isEmpty()) return@loadSearch note("No matches.")
             Ui.grid(this, results, titles) {
                 Settings.addSearch(this, it.name)
                 Ui.open(this, it)
@@ -247,23 +261,22 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         val key = Settings.get(this, "tmdb_api_key")
-        if (key.isEmpty()) {
-            welcome()
-        } else if (key != loadedFor || (fallback && !Api.tmdbDown)) {
+        personal()
+        if (key != loadedFor) {
+            if (loadedFor != null) Api.retryTmdb()
             loadedFor = key
             fill()
+        } else if (key.isNotEmpty() && fallback && !Api.tmdbDown) {
+            fill()
         }
-        personal()
     }
 
-    private fun welcome() {
-        loadedFor = ""
-        hero = null
-        heroTitle.text = "Welcome to MediaHub"
-        heroAbout.removeAllViews()
-        heroText.text = "Add your keys in Settings to start. You can paste your whole mediahub.conf there."
-        heroButton.visibility = View.GONE
-        shelves.removeAllViews()
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        pendingSearch?.cancel(true)
+        sequence++
+        filling++
+        super.onDestroy()
     }
 
     private fun show(t: Title, note: String = "") {
@@ -323,16 +336,16 @@ class MainActivity : Activity() {
     private fun fill() {
         val round = ++filling
         shelves.removeAllViews()
-        shelves.addView(message("Loading…"))
-        placed = false
-        // a remote needs somewhere to be while nothing has loaded, so search stays within reach
-        if (television && currentFocus == null) {
-            parked = true
-            input.requestFocus()
+        shelves.addView(message("Loading catalogue… Search and Settings are available."))
+        if (television && currentFocus == null) input.requestFocus()
+        // No TMDB key is required for Cinemeta. Do not wait for a needless probe.
+        if (Settings.get(this, "tmdb_api_key").isEmpty() || Api.tmdbDown) {
+            fill(round, fallback = true)
+            return
         }
         Api.load({ Api.checkTmdb(this) }) { reply ->
             if (round != filling || isDestroyed) return@load
-            fill(round, fallback = !reply.getOrDefault(true))
+            fill(round, fallback = !reply.getOrDefault(false))
         }
     }
 
@@ -343,7 +356,14 @@ class MainActivity : Activity() {
     private fun fill(round: Int, fallback: Boolean) {
         this.fallback = fallback
         shelves.removeAllViews()
-        if (fallback) shelves.addView(message("TMDB can't be reached, so these come from Cinemeta."))
+        if (fallback) {
+            shelves.addView(message("Using Cinemeta catalogue · TMDB unavailable or not configured."))
+            shelves.addView(Ui.space(this, Ui.pill(this, "Retry catalogue") {
+                if (television) input.requestFocus()
+                Api.retryTmdb()
+                fill()
+            }, start = 24, top = 6))
+        }
         val lists = if (fallback) Cinemeta.rows() else listOf(
             Triple("Trending films", "/trending/movie/week", false),
             Triple("Trending shows", "/trending/tv/week", true),
@@ -352,7 +372,7 @@ class MainActivity : Activity() {
             Triple("Top rated films", "/movie/top_rated", false),
             Triple("Top rated shows", "/tv/top_rated", true),
         )
-        lists.forEachIndexed { index, (name, path, tv) ->
+        lists.forEach { (name, path, tv) ->
             val box = Ui.column(this)
             shelves.addView(box)
             val cards = shelf(box, name)
@@ -360,21 +380,20 @@ class MainActivity : Activity() {
                 if (round != filling || isDestroyed) return@load
                 val titles = reply.getOrElse {
                     // it answered the check and then stopped: start again from Cinemeta
-                    if (it is TmdbUnreachable) return@load fill()
-                    cards.addView(Ui.text(this, it.message ?: "Could not load", 13f, Ui.DIM))
+                    if (!fallback) {
+                        // Switch once, even for HTTP refusals or malformed responses.
+                        // Invalidate outstanding callbacks from the failed set of rows.
+                        fill(++filling, fallback = true)
+                        return@load
+                    }
+                    cards.addView(Ui.text(this, "Catalogue unavailable. Retry above.", 13f, Ui.DIM))
                     return@load
                 }
                 for (t in titles) cards.addView(Ui.titleCard(this, t, onFocus = { show(t) }))
-                if (index == 0) {
-                    if (hero == null && titles.isNotEmpty()) show(titles.first())
-                    if (!placed) {
-                        placed = true
-                        // never take the focus from someone typing
-                        if ((input.hasFocus() && !parked) || query.isNotEmpty()) return@load
-                        parked = false
-                        if (watching.childCount > 0) first(watching) else cards.getChildAt(0)?.requestFocus()
-                    }
-                }
+                if (titles.isEmpty()) cards.addView(Ui.text(this, "No titles listed.", 13f, Ui.DIM))
+                if (hero == null && titles.isNotEmpty()) show(titles.first())
+                // Never move focus away from Search or Settings as an async row arrives.
+                if (television && currentFocus == null) input.requestFocus()
             }
         }
     }
