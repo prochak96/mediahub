@@ -243,12 +243,16 @@ object Ui {
             Library.progress(context, t, -1, -1)?.takeIf { it.duration > 0L && it.position > 0L }
         }
         if (watched != null) {
+            val percent = (watched.progress * 100).toInt()
+            val progressLabel = if (t.tv) "S%02dE%02d · %d%% watched".format(watched.season, watched.episode, percent)
+                else "$percent% watched"
+            under.text = listOf(progressLabel, about).filter { it.isNotEmpty() }.joinToString(" · ")
             val picture = card.getChildAt(0) as? FrameLayout
             picture?.let {
                 val label = if (t.tv) {
-                    "S%02dE%02d · %d%%".format(watched.season, watched.episode, (watched.progress * 100).toInt())
+                    "S%02dE%02d · %d%%".format(watched.season, watched.episode, percent)
                 } else {
-                    "%d%% watched".format((watched.progress * 100).toInt())
+                    "$percent% watched"
                 }
                 val tag = text(context, label, 10f, Color.WHITE, bold = true, lines = 1).apply {
                     background = shape(context, 0xCC0A0C10.toInt(), 5)
@@ -264,7 +268,11 @@ object Ui {
         }
         Ratings.title(context, t.tv, t.id) {
             val first = it.label(t.rating).split("   ").first()
-            under.text = listOf(first, t.year).filter { s -> s.isNotEmpty() }.joinToString(" · ")
+            val progressLabel = watched?.let {
+                val percent = (it.progress * 100).toInt()
+                if (t.tv) "S%02dE%02d · %d%% watched".format(it.season, it.episode, percent) else "$percent% watched"
+            }
+            under.text = listOf(first, t.year, progressLabel).filter { s -> !s.isNullOrEmpty() }.joinToString(" · ")
         }
         return card
     }
