@@ -46,7 +46,8 @@ object XRay {
     private fun money(o: JSONObject, key: String) =
         if (o.optLong(key) > 0) "$" + "%,d".format(java.util.Locale.US, o.optLong(key)) else ""
 
-    fun load(context: Context, tv: Boolean, id: Int, season: Int, episode: Int): XRayInfo {
+    fun load(context: Context, tv: Boolean, title: Int, season: Int, episode: Int): XRayInfo {
+        val id = Api.tmdbId(tv, title)
         if (!tv) {
             val m = Api.tmdb(context, "/movie/$id?append_to_response=credits")
             val credits = m.optJSONObject("credits")

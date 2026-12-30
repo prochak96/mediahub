@@ -10,11 +10,11 @@ fun Intent.putTitle(t: Title): Intent = putExtra("id", t.id).putExtra("tv", t.tv
     .putExtra("year", t.year).putExtra("rating", t.rating).putExtra("poster", t.poster)
     .putExtra("language", t.language).putExtra("backdrop", t.backdrop).putExtra("overview", t.overview)
 
-fun Intent.title() = Title(
+fun Intent.title(): Title = Title(
     getIntExtra("id", 0), getBooleanExtra("tv", false), getStringExtra("name") ?: "",
     getStringExtra("year") ?: "", getDoubleExtra("rating", 0.0), getStringExtra("poster"),
     getStringExtra("language") ?: "en", getStringExtra("backdrop"), getStringExtra("overview") ?: "",
-)
+).also { Api.know(it) }
 
 /** Where playback of a title stands. Season and episode are -1 for a film. */
 data class Watched(
@@ -47,7 +47,7 @@ object Library {
         o.getInt("id"), o.getBoolean("tv"), o.optString("name"), o.optString("year"),
         o.optDouble("rating", 0.0), o.optString("poster").ifEmpty { null },
         o.optString("language", "en"), o.optString("backdrop").ifEmpty { null }, o.optString("overview"),
-    )
+    ).also { Api.know(it) }
 
     private fun same(o: JSONObject, t: Title) = o.getInt("id") == t.id && o.getBoolean("tv") == t.tv
 

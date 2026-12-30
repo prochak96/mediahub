@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -150,8 +151,9 @@ object Subtitles {
             fun differs(key: String, value: Int) = d.optInt(key, 0).let { it != 0 && it != value }
             val wrong = when {
                 r.id != 0 && r.season >= 0 ->
-                    differs("parent_tmdb_id", r.id) || differs("season_number", r.season) || differs("episode_number", r.episode)
-                r.id != 0 -> differs("tmdb_id", r.id)
+                    differs(if (r.id > 0) "parent_tmdb_id" else "parent_imdb_id", abs(r.id)) ||
+                        differs("season_number", r.season) || differs("episode_number", r.episode)
+                r.id != 0 -> differs(if (r.id > 0) "tmdb_id" else "imdb_id", abs(r.id))
                 // unidentified: only an exact file match
                 else -> !a.optBoolean("moviehash_match")
             }
@@ -261,9 +263,10 @@ object Subtitles {
         val query = mutableListOf("languages=" + Api.encode(apiCodes(wanted)))
         if (hash != null) query += "moviehash=$hash"
         if (r.id != 0 && r.season >= 0) {
-            query += listOf("parent_tmdb_id=${r.id}", "season_number=${r.season}", "episode_number=${r.episode}")
+            val show = if (r.id > 0) "parent_tmdb_id=${r.id}" else "parent_imdb_id=${-r.id}"
+            query += listOf(show, "season_number=${r.season}", "episode_number=${r.episode}")
         } else if (r.id != 0) {
-            query += "tmdb_id=${r.id}"
+            query += if (r.id > 0) "tmdb_id=${r.id}" else "imdb_id=${-r.id}"
         } else if (hash == null) {
             throw IOException("could not identify this video")
         }

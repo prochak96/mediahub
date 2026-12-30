@@ -32,6 +32,11 @@ class MainActivity : Activity() {
     private lateinit var shelves: LinearLayout
     private var hero: Title? = null
     private var loadedFor = ""
+    /** Whether the rows came from Cinemeta because TMDB didn't answer. */
+    private var fallback = false
+    /** Whether the search box only has the focus for want of anything else. */
+    private var parked = false
+    private var filling = 0
     private var placed = false
     private lateinit var input: EditText
     private lateinit var home: LinearLayout
@@ -244,7 +249,7 @@ class MainActivity : Activity() {
         val key = Settings.get(this, "tmdb_api_key")
         if (key.isEmpty()) {
             welcome()
-        } else if (key != loadedFor) {
+        } else if (key != loadedFor || (fallback && !Api.tmdbDown)) {
             loadedFor = key
             fill()
         }
@@ -316,8 +321,30 @@ class MainActivity : Activity() {
     }
 
     private fun fill() {
+        val round = ++filling
         shelves.removeAllViews()
-        val lists = listOf(
+        shelves.addView(message("Loading…"))
+        placed = false
+        // a remote needs somewhere to be while nothing has loaded, so search stays within reach
+        if (television && currentFocus == null) {
+            parked = true
+            input.requestFocus()
+        }
+        Api.load({ Api.checkTmdb(this) }) { reply ->
+            if (round != filling || isDestroyed) return@load
+            fill(round, fallback = !reply.getOrDefault(true))
+        }
+    }
+
+    private fun message(text: String) = Ui.text(this, text, 13f, Ui.DIM).apply {
+        setPadding(Ui.side(this@MainActivity), Ui.dp(this@MainActivity, 10), Ui.side(this@MainActivity), 0)
+    }
+
+    private fun fill(round: Int, fallback: Boolean) {
+        this.fallback = fallback
+        shelves.removeAllViews()
+        if (fallback) shelves.addView(message("TMDB can't be reached, so these come from Cinemeta."))
+        val lists = if (fallback) Cinemeta.rows() else listOf(
             Triple("Trending films", "/trending/movie/week", false),
             Triple("Trending shows", "/trending/tv/week", true),
             Triple("Popular films", "/movie/popular", false),
@@ -325,14 +352,15 @@ class MainActivity : Activity() {
             Triple("Top rated films", "/movie/top_rated", false),
             Triple("Top rated shows", "/tv/top_rated", true),
         )
-        placed = false
         lists.forEachIndexed { index, (name, path, tv) ->
             val box = Ui.column(this)
             shelves.addView(box)
             val cards = shelf(box, name)
             Api.load({ Api.list(this, path, tv) }) { reply ->
-                if (isDestroyed) return@load
+                if (round != filling || isDestroyed) return@load
                 val titles = reply.getOrElse {
+                    // it answered the check and then stopped: start again from Cinemeta
+                    if (it is TmdbUnreachable) return@load fill()
                     cards.addView(Ui.text(this, it.message ?: "Could not load", 13f, Ui.DIM))
                     return@load
                 }
@@ -342,7 +370,8 @@ class MainActivity : Activity() {
                     if (!placed) {
                         placed = true
                         // never take the focus from someone typing
-                        if (input.hasFocus() || query.isNotEmpty()) return@load
+                        if ((input.hasFocus() && !parked) || query.isNotEmpty()) return@load
+                        parked = false
                         if (watching.childCount > 0) first(watching) else cards.getChildAt(0)?.requestFocus()
                     }
                 }

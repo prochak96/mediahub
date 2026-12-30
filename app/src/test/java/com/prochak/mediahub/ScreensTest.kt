@@ -73,6 +73,17 @@ class ScreensTest {
         "aio" in url -> """{"streams":[]}"""
         "mdblist" in url -> """{"ratings":[{"source":"imdb","value":8.3},{"source":"tomatoes","value":91}]}"""
         "omdbapi" in url -> """{"Response":"True","Episodes":[{"Episode":"1","imdbRating":"8.8"},{"Episode":"2","imdbRating":"9.1"}]}"""
+        "themoviedb" in url && blocked -> throw java.io.IOException("Network error (UnknownHostException)")
+        "cinemeta" in url && "/catalog/" in url -> """{"metas":[${(1..8).joinToString(",") {
+            """{"id":"tt000000$it","name":"${if (it == 1) "Harbour Lights" else "Catalogue $it"}","releaseInfo":"2019",
+            "poster":"https://images.test/$it.jpg","imdbRating":"7.$it"}"""
+        }}]}"""
+        "cinemeta" in url && blocked -> """{"meta":{"id":"tt0000001","name":"Harbour Lights","releaseInfo":"2019–","imdbRating":"8.0",
+            "runtime":"48 min","genres":["Drama"],"cast":["Ada Moreno"],"description":"A harbour town keeps a secret.",
+            "videos":[${(1..6).joinToString(",") {
+                """{"season":1,"episode":$it,"name":"${names[it]}","released":"2021-0$it-01T00:00:00.000Z","rating":"8.$it",
+                "thumbnail":"https://images.test/s$it.jpg","overview":"A message arrives from the mainland."}"""
+            }}]}}"""
         "cinemeta" in url -> """{"meta":{"imdbRating":"8.0","videos":[]}}"""
         "theintrodb" in url -> "{}"
         "external_ids" in url -> """{"imdb_id":"tt1"}"""
@@ -100,6 +111,7 @@ class ScreensTest {
     }
 
     @Before fun setUp() {
+        Api.reset()
         Api.fake = ::reply
         Ui.fakeImage = ::picture
         val app = RuntimeEnvironment.getApplication()
@@ -143,6 +155,25 @@ class ScreensTest {
 
     private val film = Title(2, false, "Harbour Lights", "2019", 7.9, "/p1.jpg", "en", "/b1.jpg",
         "When the last ferry fails to return, a harbour pilot has one night to find out what the town has been keeping from her.")
+
+    private var blocked = false
+
+    @Test fun homeWithoutTmdb() {
+        blocked = true
+        shoot(MainActivity::class.java, "8-home-no-tmdb")
+    }
+
+    @Test fun searchWithoutTmdb() {
+        blocked = true
+        shoot(MainActivity::class.java, "8-search-no-tmdb", then = {
+            it.findViewById<android.widget.EditText>(1).setText("harbour")
+        })
+    }
+
+    @Test fun showWithoutTmdb() {
+        blocked = true
+        shoot(DetailsActivity::class.java, "8-show-no-tmdb", { putTitle(film.copy(id = -1, tv = true)) })
+    }
 
     @Test fun home() = shoot(MainActivity::class.java, "1-home")
 

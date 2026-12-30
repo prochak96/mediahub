@@ -11,6 +11,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.LruCache
 import android.view.Display
@@ -26,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.net.URL
+import java.util.concurrent.Executors
 
 /** The app's look: colours, buttons, cards and pictures, for remote and touch. */
 object Ui {
@@ -284,7 +287,11 @@ object Ui {
     /** Screenshot tests supply pictures here instead of downloading them. */
     var fakeImage: ((String) -> Bitmap)? = null
 
-    /** Shows a TMDB picture once it has downloaded, unless the view moved on. */
+    /** Pictures have their own threads, so a slow picture host can't hold up anything else. */
+    private val downloads = Executors.newFixedThreadPool(4)
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Shows a picture (a TMDB path or a full link) once it has downloaded, unless the view moved on. */
     fun load(view: ImageView, path: String?, size: String) {
         val key = if (path == null) null else size + path
         view.tag = key
@@ -292,12 +299,21 @@ object Ui {
         if (key == null) return
         fakeImage?.let { view.setImageBitmap(it(key)); return }
         pictures.get(key)?.let { view.setImageBitmap(it); return }
-        Api.load({
-            URL("https://image.tmdb.org/t/p/$size$path").openStream().use { BitmapFactory.decodeStream(it) }
-        }) { result ->
-            result.getOrNull()?.let {
-                pictures.put(key, it)
-                if (view.tag == key) view.setImageBitmap(it)
+        val link = if (path!!.startsWith("http")) path
+        // where TMDB is blocked its picture host usually is too
+        else if (Api.tmdbDown) return else "https://image.tmdb.org/t/p/$size$path"
+        downloads.execute {
+            val result = runCatching {
+                val c = URL(link).openConnection()
+                c.connectTimeout = 5_000
+                c.readTimeout = 10_000
+                c.getInputStream().use { BitmapFactory.decodeStream(it) }
+            }
+            main.post {
+                result.getOrNull()?.let {
+                    pictures.put(key!!, it)
+                    if (view.tag == key) view.setImageBitmap(it)
+                }
             }
         }
     }

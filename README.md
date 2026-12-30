@@ -10,6 +10,8 @@ A media app for Google TV.
 - A search box pinned to the top of the home screen
 - Links from Torrentio, AIOStreams and your TorBox library
 - No search links before a digital release, going by the AIOStreams filter
+- When TMDB can't be reached (some ISPs block it), home, search and details
+  come from Cinemeta instead
 - Home with artwork, Continue watching and My list; details pages with episodes
 - Player with its own controls: seek bar, audio and subtitle tracks, speed,
   picture fit, resume, and an Info button for the formats in use

@@ -31,9 +31,12 @@ data class Episode(
     val available: Boolean get() = aired.isNotEmpty() && aired <= LocalDate.now().toString()
 }
 
+/** TMDB didn't answer at all, as when an ISP blocks it. */
+class TmdbUnreachable : IOException("TMDB can't be reached")
+
 /** Network calls. They block, so run them through [load]. Errors never include links or keys. */
 object Api {
-    private val pool = Executors.newFixedThreadPool(6)
+    private val pool = Executors.newFixedThreadPool(8)
     private val main = Handler(Looper.getMainLooper())
 
     /** Screenshot tests answer requests here instead of going to the network. */
@@ -46,11 +49,30 @@ object Api {
         }
     }
 
-    fun get(url: String, auth: String? = null, timeout: Int = 30_000): JSONObject {
+    /** After a failure TMDB is left alone for a while, so nothing sits waiting on it. */
+    @Volatile private var downUntil = 0L
+    val tmdbDown: Boolean get() = System.currentTimeMillis() < downUntil
+
+    /** Names of titles seen, for finding one on Cinemeta by name. */
+    private val names = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    private val metas = android.util.LruCache<String, JSONObject>(8)
+
+    fun know(t: Title) {
+        if (t.name.isNotEmpty()) names["${t.tv}:${t.id}"] = t.name to t.year
+    }
+
+    /** Forgets everything held in memory. For tests. */
+    fun reset() {
+        downUntil = 0
+        names.clear()
+        metas.evictAll()
+    }
+
+    fun get(url: String, auth: String? = null, timeout: Int = 30_000, connect: Int = 15_000): JSONObject {
         fake?.let { return JSONObject(it(url) ?: throw IOException("HTTP 404")) }
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 15_000
+            c.connectTimeout = connect
             c.readTimeout = timeout
             c.setRequestProperty("User-Agent", "Mozilla/5.0")
             if (auth != null) c.setRequestProperty("Authorization", auth)
@@ -69,10 +91,59 @@ object Api {
     fun tmdb(context: Context, path: String): JSONObject {
         val key = Settings.get(context, "tmdb_api_key")
         if (key.isEmpty()) throw IOException("Add your TMDB key in Settings")
+        // a title found through Cinemeta has no TMDB number
+        if (Regex("/(movie|tv)/-\\d").containsMatchIn(path)) throw IOException("This needs TMDB")
+        if (tmdbDown) throw TmdbUnreachable()
         val url = "https://api.themoviedb.org/3$path"
-        return if (key.length == 32) get(url + (if ('?' in url) "&" else "?") + "api_key=$key")
-        else get(url, "Bearer $key")
+        try {
+            return if (key.length == 32) get(url + (if ('?' in url) "&" else "?") + "api_key=$key", timeout = 10_000, connect = 5_000)
+            else get(url, "Bearer $key", 10_000, 5_000)
+        } catch (e: IOException) {
+            val message = e.message.orEmpty()
+            if (message.startsWith("HTTP ") && !message.startsWith("HTTP 5")) throw e
+            downUntil = System.currentTimeMillis() + 3 * 60_000
+            throw TmdbUnreachable()
+        }
     }
+
+    /** Whether TMDB answers. A refusal, such as a bad key, still counts as an answer. */
+    fun checkTmdb(context: Context): Boolean {
+        runCatching { tmdb(context, "/configuration") }
+        return !tmdbDown
+    }
+
+    /** TMDB for its own titles, Cinemeta for the rest or when TMDB is out of reach. */
+    private fun <T> either(context: Context, tv: Boolean, id: Int, tmdb: () -> T, other: (String) -> T): T {
+        if (id >= 0) {
+            try {
+                return tmdb()
+            } catch (e: TmdbUnreachable) {
+                // on to Cinemeta
+            }
+        }
+        return other(imdbId(context, tv, id))
+    }
+
+    private fun meta(tv: Boolean, imdb: String): JSONObject =
+        cinemeta(tv, imdb).optJSONObject("meta") ?: throw IOException("Cinemeta has no details for this")
+
+    /** The TMDB number of a Cinemeta title, for what only TMDB can do. */
+    fun tmdbId(tv: Boolean, id: Int): Int = if (id >= 0) id else
+        meta(tv, Cinemeta.imdb(id)).optInt("moviedb_id").takeIf { it > 0 } ?: throw IOException("This needs TMDB")
+
+    private fun imdbIds(context: Context) = context.getSharedPreferences("imdb", Context.MODE_PRIVATE)
+
+    /** Keeps a title's own TMDB number if it was seen before, so progress and My list still match. */
+    private fun familiar(context: Context, titles: List<Title>): List<Title> {
+        val seen = imdbIds(context).all.entries.associate { it.value to it.key }
+        return titles.map { t ->
+            val known = seen[Cinemeta.imdb(t.id)]?.split(":")
+            if (known == null || known[0] != t.tv.toString()) t else t.copy(id = known[1].toInt())
+        }
+    }
+
+    private fun catalog(context: Context, path: String, tv: Boolean): List<Title> =
+        familiar(context, Cinemeta.titles(get(Cinemeta.BASE + path, timeout = 15_000), tv))
 
     private fun objects(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
 
@@ -91,9 +162,13 @@ object Api {
 
     /** A home row, such as "/trending/movie/week". */
     fun list(context: Context, path: String, tv: Boolean): List<Title> =
-        objects(tmdb(context, path).optJSONArray("results")).map { title(it, kind(tv)) }
+        if (path.startsWith("/catalog/")) catalog(context, path, tv)
+        else objects(tmdb(context, path).optJSONArray("results")).map { title(it, kind(tv)) }
 
-    fun detail(context: Context, tv: Boolean, id: Int): Detail {
+    fun detail(context: Context, tv: Boolean, id: Int): Detail =
+        either(context, tv, id, { tmdbDetail(context, tv, id) }) { Cinemeta.detail(meta(tv, it), tv) }
+
+    private fun tmdbDetail(context: Context, tv: Boolean, id: Int): Detail {
         val o = tmdb(context, "/${kind(tv)}/$id?append_to_response=credits")
         val runtime = if (tv) o.optJSONArray("episode_run_time")?.optInt(0) ?: 0 else o.optInt("runtime")
         return Detail(
@@ -106,14 +181,24 @@ object Api {
     private fun kind(tv: Boolean) = if (tv) "tv" else "movie"
 
     /** TMDB's usual recommendations, or "similar" when it has none. */
-    fun recommendations(context: Context, tv: Boolean, id: Int): List<Title> {
+    fun recommendations(context: Context, tv: Boolean, id: Int): List<Title> =
+        either(context, tv, id, { tmdbRecommendations(context, tv, id) }) { imdb ->
+            // Cinemeta has no recommendations: the popular ones of the same genre will do
+            val genre = Cinemeta.detail(meta(tv, imdb), tv).genres.firstOrNull() ?: return@either emptyList()
+            val type = if (tv) "series" else "movie"
+            catalog(context, "/catalog/$type/top/genre=${encode(genre)}.json", tv)
+                .filter { it.id != id && it.id != Cinemeta.id(imdb) }.take(20)
+        }
+
+    private fun tmdbRecommendations(context: Context, tv: Boolean, id: Int): List<Title> {
         val first = objects(tmdb(context, "/${kind(tv)}/$id/recommendations").optJSONArray("results"))
         val list = first.ifEmpty { objects(tmdb(context, "/${kind(tv)}/$id/similar").optJSONArray("results")) }
         return list.map { title(it, kind(tv)) }
     }
 
     /** TMDB's recommendations rarely cross languages, so this goes by genres and themes. */
-    fun similarIn(context: Context, tv: Boolean, id: Int, code: String): List<Title> {
+    fun similarIn(context: Context, tv: Boolean, title: Int, code: String): List<Title> {
+        val id = tmdbId(tv, title)
         val info = tmdb(context, "/${kind(tv)}/$id?append_to_response=keywords")
         val replies = Similar.queries(kind(tv), info, code).map { (path, bonus) ->
             bonus to runCatching { objects(tmdb(context, path).optJSONArray("results")) }
@@ -124,13 +209,18 @@ object Api {
     }
 
     fun mdblist(key: String, tv: Boolean, id: Int): Scores {
-        val reply = get("https://api.mdblist.com/tmdb/${if (tv) "show" else "movie"}/$id?apikey=${encode(key)}", timeout = 15_000)
+        val which = if (id < 0) "imdb" else "tmdb"
+        val number = if (id < 0) Cinemeta.imdb(id) else id.toString()
+        val reply = get("https://api.mdblist.com/$which/${if (tv) "show" else "movie"}/$number?apikey=${encode(key)}", timeout = 15_000)
         if (reply.optJSONArray("ratings") == null) throw IOException("No ratings in reply")
         return Scores.fromMdblist(reply)
     }
 
-    fun cinemeta(tv: Boolean, imdb: String): JSONObject =
-        get("https://v3-cinemeta.strem.io/meta/${if (tv) "series" else "movie"}/$imdb.json", timeout = 15_000)
+    fun cinemeta(tv: Boolean, imdb: String): JSONObject {
+        val path = "/meta/${if (tv) "series" else "movie"}/$imdb.json"
+        return metas.get(path) ?: get(Cinemeta.BASE + path, timeout = 15_000)
+            .also { if (it.has("meta")) metas.put(path, it) }
+    }
 
     fun omdbSeason(key: String, imdb: String, season: Int): JSONObject {
         val reply = get("https://www.omdbapi.com/?i=$imdb&Season=$season&apikey=${encode(key)}", timeout = 15_000)
@@ -139,7 +229,8 @@ object Api {
     }
 
     fun segments(context: Context, id: Int, season: Int?, episode: Int?, duration: Long): List<Segment> {
-        var url = "https://api.theintrodb.org/v4/media?tmdb_id=$id"
+        var url = "https://api.theintrodb.org/v4/media?" +
+            if (id < 0) "imdb_id=${Cinemeta.imdb(id)}" else "tmdb_id=$id"
         if (season != null && episode != null) url += "&season=$season&episode=$episode"
         if (duration > 0) url += "&duration_ms=$duration"
         val key = Settings.get(context, "theintrodb_api_key")
@@ -160,22 +251,43 @@ object Api {
         val m = Regex("^(.*?)\\s+\\(?((19|20)\\d\\d)\\)?$").find(query)
         val name = m?.groupValues?.get(1) ?: query
         val year = m?.groupValues?.get(2)
+        val all = try {
+            tmdbSearch(context, name)
+        } catch (e: TmdbUnreachable) {
+            fun of(type: String) = runCatching {
+                catalog(context, "/catalog/$type/top/search=${encode(name)}.json", type == "series")
+            }
+            val films = of("movie")
+            val shows = of("series")
+            if (films.isFailure && shows.isFailure) films.getOrThrow()
+            Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
+        }
+        return all.filter { it.year == year }.ifEmpty { all }
+    }
+
+    private fun tmdbSearch(context: Context, name: String): List<Title> {
         val reply = tmdb(context, "/search/multi?include_adult=false&query=" + encode(name))
         val all = objects(reply.optJSONArray("results")).mapNotNull {
             val type = it.optString("media_type")
             if (type != "movie" && type != "tv") return@mapNotNull null
             title(it, type)
         }
-        return all.filter { it.year == year }.ifEmpty { all }
+        return all
     }
 
     fun seasons(context: Context, show: Int): List<Season> =
+        either(context, true, show, { tmdbSeasons(context, show) }) { Cinemeta.seasons(meta(true, it)) }
+
+    private fun tmdbSeasons(context: Context, show: Int): List<Season> =
         objects(tmdb(context, "/tv/$show").optJSONArray("seasons"))
             .map { Season(it.getInt("season_number"), text(it, "name"), it.optInt("episode_count")) }
             .filter { it.episodes > 0 }
             .sortedBy { if (it.number == 0) Int.MAX_VALUE else it.number } // specials last
 
     fun episodes(context: Context, show: Int, season: Int): List<Episode> =
+        either(context, true, show, { tmdbEpisodes(context, show, season) }) { Cinemeta.episodes(meta(true, it), season) }
+
+    private fun tmdbEpisodes(context: Context, show: Int, season: Int): List<Episode> =
         objects(tmdb(context, "/tv/$show/season/$season").optJSONArray("episodes"))
             .map {
                 Episode(
@@ -186,8 +298,28 @@ object Api {
             }
 
     fun imdbId(context: Context, tv: Boolean, id: Int): String {
-        val reply = tmdb(context, "/${if (tv) "tv" else "movie"}/$id/external_ids")
-        return text(reply, "imdb_id").ifEmpty { throw IOException("No IMDb ID for this title") }
+        if (id < 0) return Cinemeta.imdb(id)
+        val saved = imdbIds(context)
+        saved.getString("$tv:$id", null)?.let { return it }
+        val found = try {
+            val reply = tmdb(context, "/${kind(tv)}/$id/external_ids")
+            text(reply, "imdb_id").ifEmpty { throw IOException("No IMDb ID for this title") }
+        } catch (e: TmdbUnreachable) {
+            findByName(tv, id) ?: throw e
+        }
+        saved.edit().putString("$tv:$id", found).apply()
+        return found
+    }
+
+    /** For something saved before TMDB stopped answering: the same name and year. */
+    private fun findByName(tv: Boolean, id: Int): String? {
+        val (name, year) = names["$tv:$id"] ?: return null
+        val type = if (tv) "series" else "movie"
+        val reply = get("${Cinemeta.BASE}/catalog/$type/top/search=${encode(name)}.json", timeout = 15_000)
+        val match = Cinemeta.titles(reply, tv).firstOrNull {
+            Cinemeta.same(it.name, name) && (year.isEmpty() || it.year == year)
+        }
+        return match?.let { Cinemeta.imdb(it.id) }
     }
 
     fun torrentio(context: Context, type: String, id: String): List<JSONObject> {
