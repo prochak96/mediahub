@@ -20,6 +20,8 @@ class StreamsActivity : Activity() {
     /** Why there is no digital release yet; empty once known to be fine; null while unknown. */
     private var release: String? = null
     private var mustWait = false
+    /** Temporary per-screen override; keep the release verdict so links can be hidden again. */
+    private var showAnyway = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -168,7 +170,16 @@ class StreamsActivity : Activity() {
         list.removeAllViews()
         // the library holds your own files; the search tabs wait for the verdict
         val reason = release
-        if (tab != 2 && !reason.isNullOrEmpty()) return blocked(reason, focusedRow != null)
+        if (tab != 2 && !reason.isNullOrEmpty() && !showAnyway) return blocked(reason, focusedRow != null)
+        if (tab != 2 && !reason.isNullOrEmpty() && showAnyway) {
+            val hideAgain = Ui.pill(this, "Hide links again") {
+                showAnyway = false
+                draw()
+            }
+            list.addView(hideAgain, LinearLayout.LayoutParams(-2, -2).apply {
+                topMargin = Ui.dp(this@StreamsActivity, 10)
+            })
+        }
         if (tab != 2 && reason == null && mustWait) {
             list.addView(Ui.space(this, Ui.text(this, "Checking for a digital release…", 14f, Ui.DIM), top = 12))
             return
@@ -195,7 +206,7 @@ class StreamsActivity : Activity() {
         list.addView(Ui.space(this, Ui.text(this, reason, 14f, Ui.DIM), top = 8))
         list.addView(Ui.space(this, Ui.text(this, "Links are hidden: they are likely cam recordings or fakes.", 14f, Ui.DIM), top = 8))
         val anyway = Ui.pill(this, "Show links anyway") {
-            release = ""
+            showAnyway = true
             draw()
         }
         list.addView(anyway, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@StreamsActivity, 16) })
