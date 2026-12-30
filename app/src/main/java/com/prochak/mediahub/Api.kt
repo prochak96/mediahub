@@ -331,11 +331,12 @@ object Api {
     }
 
     fun search(context: Context, query: String): List<Title> {
-        // "alien 1979" narrows by year
+        // "alien 1979" narrows by year; natural-language queries also search
+        // people (cast/crew) and TMDB keywords (plot, subject and themes).
         val m = Regex("^(.*?)\\s+\\(?((19|20)\\d\\d)\\)?$").find(query)
         val name = m?.groupValues?.get(1) ?: query
         val year = m?.groupValues?.get(2)
-        val all = try {
+        val titleHits = try {
             tmdbSearch(context, name)
         } catch (e: IOException) {
             if (Thread.currentThread().isInterrupted) throw e
@@ -345,20 +346,67 @@ object Api {
             val films = of("movie")
             val shows = of("series")
             if (films.isFailure && shows.isFailure) films.getOrThrow()
-            Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
+            return Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
+                .filter { it.year == year }.ifEmpty { Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name) }
         }
-        return all.filter { it.year == year }.ifEmpty { all }
+        val semanticHits = smartSearch(context, query)
+        val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }
+        return combined.filter { it.year == year }.ifEmpty { combined }
     }
 
     private fun tmdbSearch(context: Context, name: String): List<Title> {
         val reply = tmdb(context, "/search/multi?include_adult=false&query=" + encode(name), interactive = true)
-        val items = tmdbResults(reply)
-        val all = objects(items).mapNotNull {
+        return searchTitles(reply)
+    }
+
+    private fun searchTitles(reply: JSONObject): List<Title> =
+        objects(tmdbResults(reply)).mapNotNull {
             val type = it.optString("media_type")
             if (type != "movie" && type != "tv") return@mapNotNull null
             title(it, type)
         }
-        return all
+
+    private fun smartSearch(context: Context, query: String): List<Title> {
+        val personTerm = Regex("(?i)\\b(?:with|starring|featuring|cast of|actor|actress|directed by|director)\\s+(.+)$")
+            .find(query)?.groupValues?.get(1)?.trim()
+        val keywordTerm = query
+            .replace(Regex("(?i)\\b(?:with|starring|featuring|cast of|actor|actress|directed by|director)\\s+.+$"), " ")
+            .replace(Regex("(?i)\\b(?:find|show me|recommend|movies?|films?|shows?|series|about|plot|story|based on|involving|where|whose|that|which|the|a|an)\\b"), " ")
+            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val found = mutableListOf<Title>()
+
+        if (!personTerm.isNullOrBlank()) {
+            runCatching {
+                val people = objects(tmdb(context, "/search/person?include_adult=false&query=${encode(personTerm)}", interactive = true)
+                    .optJSONArray("results")).take(3)
+                for (person in people) {
+                    val id = person.optInt("id")
+                    if (id <= 0) continue
+                    for (type in listOf("movie", "tv")) {
+                        val path = "/discover/$type?include_adult=false&with_people=$id&sort_by=popularity.desc"
+                        runCatching { searchTitles(tmdb(context, path, interactive = true).put("media_type", type)) }
+                            .getOrNull()?.let(found::addAll)
+                    }
+                }
+            }
+        }
+
+        if (keywordTerm.length >= 3) {
+            runCatching {
+                val keywords = objects(tmdb(context, "/search/keyword?query=${encode(keywordTerm)}", interactive = true)
+                    .optJSONArray("results")).take(5)
+                val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
+                if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
+                    val path = "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}&sort_by=popularity.desc"
+                    runCatching {
+                        val reply = tmdb(context, path, interactive = true).put("media_type", type)
+                        searchTitles(reply)
+                    }.getOrNull()?.let(found::addAll)
+                }
+            }
+        }
+        return found.distinctBy { it.tv to it.id }.take(40)
     }
 
     fun seasons(context: Context, show: Int): List<Season> =
