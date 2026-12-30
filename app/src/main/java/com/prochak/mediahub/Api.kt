@@ -197,6 +197,8 @@ object Api {
         return objects(reply.optJSONArray("streams"))
     }
 
+    fun releaseDates(context: Context, film: Int): JSONObject = tmdb(context, "/movie/$film/release_dates")
+
     fun torboxLibrary(context: Context): JSONObject {
         val key = Settings.get(context, "torbox_key")
         if (key.isEmpty()) throw IOException("Add your TorBox key in Settings")
@@ -214,7 +216,12 @@ object Api {
                 get("$root/api/v1/search?type=$type&id=${encode(id)}", "Basic $login", 90_000)
             }.getOrNull()
             val results = reply?.takeIf { it.optBoolean("success") }?.optJSONObject("data")?.optJSONArray("results")
-            if (results != null) return Streams.fromAioSearch(results)
+            if (results != null) {
+                // its notices come apart from the results; kept as entries with no link
+                val notes = objects(reply.optJSONObject("data")?.optJSONArray("statistics"))
+                    .map { JSONObject().put("name", it.optString("title")).put("description", it.optString("description")) }
+                return Streams.fromAioSearch(results) + notes
+            }
         }
         return objects(get("$base/stream/$type/$id.json", timeout = 90_000).optJSONArray("streams"))
     }

@@ -17,6 +17,9 @@ class StreamsActivity : Activity() {
     private var tab = 0
     private lateinit var tabs: LinearLayout
     private lateinit var list: LinearLayout
+    /** Why there is no digital release yet; empty once known to be fine; null while unknown. */
+    private var release: String? = null
+    private var mustWait = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +98,8 @@ class StreamsActivity : Activity() {
         draw()
 
         val screen = Ui.screen(this)
+        if (!Settings.on(this, "releasefilter")) release = ""
+        mustWait = season == null && Release.recent(title.year)
         // the library is matched by name, so it needs no IMDb id
         Api.load({
             Streams.fromLibrary(
@@ -108,20 +113,40 @@ class StreamsActivity : Activity() {
         Api.load({ Api.imdbId(this, season != null, title.id) }) { reply ->
             val imdb = reply.getOrElse { error ->
                 for (i in 0..1) found[i] = Result.failure(error)
+                release = ""
                 return@load draw()
             }
             val type = if (season == null) "movie" else "series"
             val streamId = Streams.streamId(imdb, season, episode)
-            val fetch = listOf(
-                { Api.torrentio(this, type, streamId) },
-                { Api.aioStreams(this, type, streamId) },
-            )
-            fetch.forEachIndexed { i, request ->
-                Api.load({ Streams.collect(request(), title.language, title.name, screen) }) {
-                    found[i] = it
-                    if (!isDestroyed) draw()
-                }
+            Api.load({ Streams.collect(Api.torrentio(this, type, streamId), title.language, title.name, screen) }) {
+                found[0] = it
+                if (!isDestroyed) draw()
             }
+            Api.load({
+                val raw = Api.aioStreams(this, type, streamId)
+                Triple(
+                    Streams.collect(raw, title.language, title.name, screen),
+                    Release.notice(raw), raw.any { it.optString("url").isNotEmpty() },
+                )
+            }) { aio ->
+                found[1] = aio.map { it.first }
+                val notice = aio.getOrNull()?.second
+                if (release == null) {
+                    if (notice != null) release = notice
+                    // it let results through, so it is happy; or it is an episode, which has aired
+                    else if (aio.getOrNull()?.third == true || season != null) release = ""
+                    else checkDates(title.id)
+                }
+                if (!isDestroyed) draw()
+            }
+        }
+    }
+
+    /** AIOStreams had nothing to say: go by TMDB's release dates. */
+    private fun checkDates(film: Int) {
+        Api.load({ Release.fromDates(Api.releaseDates(this, film)).orEmpty() }) {
+            release = it.getOrDefault("")
+            if (!isDestroyed) draw()
         }
     }
 
@@ -141,6 +166,13 @@ class StreamsActivity : Activity() {
         focusedTab?.let { tabs.getChildAt(it).requestFocus() }
 
         list.removeAllViews()
+        // the library holds your own files; the search tabs wait for the verdict
+        val reason = release
+        if (tab != 2 && !reason.isNullOrEmpty()) return blocked(reason, focusedRow != null)
+        if (tab != 2 && reason == null && mustWait) {
+            list.addView(Ui.space(this, Ui.text(this, "Checking for a digital release…", 14f, Ui.DIM), top = 12))
+            return
+        }
         val result = found[tab]
         val streams = result?.getOrNull()
         val message = when {
@@ -156,6 +188,18 @@ class StreamsActivity : Activity() {
         }
         for (s in streams!!) list.addView(row(s))
         if (focusedTab == null) list.getChildAt(focusedRow?.coerceAtMost(list.childCount - 1) ?: 0)?.requestFocus()
+    }
+
+    private fun blocked(reason: String, hadFocus: Boolean) {
+        list.addView(Ui.space(this, Ui.text(this, "⚠  Not out digitally yet", 18f, bold = true), top = 14))
+        list.addView(Ui.space(this, Ui.text(this, reason, 14f, Ui.DIM), top = 8))
+        list.addView(Ui.space(this, Ui.text(this, "Links are hidden: they are likely cam recordings or fakes.", 14f, Ui.DIM), top = 8))
+        val anyway = Ui.pill(this, "Show links anyway") {
+            release = ""
+            draw()
+        }
+        list.addView(anyway, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@StreamsActivity, 16) })
+        if (hadFocus) anyway.requestFocus()
     }
 
     private fun row(s: Stream): View {

@@ -68,6 +68,8 @@ class ScreensTest {
         "api.torbox.app" in url -> """{"success":true,"data":[{"id":5,"name":"Harbour Lights","download_present":true,"files":[
             {"id":1,"short_name":"Harbour.Lights.2019.2160p.HDR.BluRay-OWN.mkv","size":19000000000},
             {"id":2,"short_name":"Harbour.Lights.2019.1080p.WEB-DL-OWN.mkv","size":4000000000}]}]}"""
+        "aio" in url && early -> """{"streams":[{"name":"📅 Digital Release Filter",
+            "description":"⚠️ \\"Harbour Lights\\" no digital release yet (45d since theatrical)"}]}"""
         "aio" in url -> """{"streams":[]}"""
         "mdblist" in url -> """{"ratings":[{"source":"imdb","value":8.3},{"source":"tomatoes","value":91}]}"""
         "omdbapi" in url -> """{"Response":"True","Episodes":[{"Episode":"1","imdbRating":"8.8"},{"Episode":"2","imdbRating":"9.1"}]}"""
@@ -103,6 +105,7 @@ class ScreensTest {
         val app = RuntimeEnvironment.getApplication()
         Settings.set(app, "tmdb_api_key", "0123456789012345678901234567890x")
         Settings.set(app, "torbox_key", "k")
+        Settings.set(app, "aiostreams", "https://aio.test/manifest.json")
         Settings.set(app, "mdblist_api_key", "k")
         val title = Title(2, true, "Harbour Lights", "2019", 7.9, "/p1.jpg", "en", "/b1.jpg", "A harbour town keeps a secret.")
         Library.save(app, Watched(title, 1, 2, "Second Orbit", 900_000, 2_800_000))
@@ -170,6 +173,13 @@ class ScreensTest {
             it.findViewById<android.widget.EditText>(1).apply { isFocusableInTouchMode = true; requestFocus() }
         })
     }
+
+    @Test fun notOutYet() {
+        early = true
+        shoot(StreamsActivity::class.java, "5-streams-not-out", { putTitle(film.copy(year = "2026")) })
+    }
+
+    private var early = false
 
     @Test fun libraryTab() = shoot(StreamsActivity::class.java, "5-streams-library", { putTitle(film) }, { activity ->
         fun find(view: View): android.widget.TextView? =

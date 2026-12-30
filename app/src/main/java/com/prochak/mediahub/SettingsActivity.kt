@@ -27,6 +27,7 @@ class SettingsActivity : Activity() {
             "autoskip" to "Skip intro and recap automatically",
             "autonext" to "Play the next episode automatically",
             "subtitles" to "Download subtitles when a file has none",
+            "releasefilter" to "Hide links until there is a digital release",
         )
         for ((key, label) in options) {
             val row = Ui.line(this)
@@ -80,7 +81,7 @@ class SettingsActivity : Activity() {
             for (key in Settings.keys) {
                 Settings.set(this, key, pasted[key] ?: fields.getValue(key).text.toString())
             }
-            for (key in listOf("skipsegments", "autonext", "subtitles", "subtitle_languages")) pasted[key]?.let { Settings.set(this, key, it) }
+            for (key in listOf("skipsegments", "autonext", "subtitles", "subtitle_languages", "releasefilter")) pasted[key]?.let { Settings.set(this, key, it) }
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()
         }
