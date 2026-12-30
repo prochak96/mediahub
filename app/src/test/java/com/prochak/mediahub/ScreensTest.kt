@@ -69,7 +69,7 @@ class ScreensTest {
             {"id":1,"short_name":"Harbour.Lights.2019.2160p.HDR.BluRay-OWN.mkv","size":19000000000},
             {"id":2,"short_name":"Harbour.Lights.2019.1080p.WEB-DL-OWN.mkv","size":4000000000}]}]}"""
         "aio" in url && early -> """{"streams":[{"name":"📅 Digital Release Filter",
-            "description":"⚠️ \\"Harbour Lights\\" no digital release yet (45d since theatrical)"}]}"""
+            "description":"⚠️ \"Harbour Lights\" no digital release yet (45d since theatrical)"}]}"""
         "aio" in url -> """{"streams":[]}"""
         "mdblist" in url -> """{"ratings":[{"source":"imdb","value":8.3},{"source":"tomatoes","value":91}]}"""
         "omdbapi" in url -> """{"Response":"True","Episodes":[{"Episode":"1","imdbRating":"8.8"},{"Episode":"2","imdbRating":"9.1"}]}"""
