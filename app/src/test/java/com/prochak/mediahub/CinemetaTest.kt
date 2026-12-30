@@ -118,6 +118,22 @@ class CinemetaTest {
         assertFalse(Api.tmdbDown)
     }
 
+    @Test fun smartSearchFindsCastAndPlotKeywords() {
+        Api.fake = { url ->
+            when {
+                "/search/multi" in url -> """{"results":[]}"""
+                "/search/person" in url -> """{"results":[{"id":42,"name":"Ada Moreno"}]}"""
+                "/search/keyword" in url -> """{"results":[{"id":77,"name":"time loop"}]}"""
+                "/discover/movie" in url -> """{"results":[{"id":501,"title":"Loop Harbour","release_date":"2022-01-01",
+                    "vote_average":7.5,"poster_path":"/loop.jpg","original_language":"en","overview":"A time loop mystery."}]}"""
+                "/discover/tv" in url -> """{"results":[]}"""
+                else -> reply(url)
+            }
+        }
+        val found = Api.search(app, "films about time loops with Ada Moreno")
+        assertTrue(found.any { it.id == 501 && !it.tv && it.name == "Loop Harbour" })
+    }
+
     @Test fun seasonsAndEpisodesComeFromCinemeta() {
         assertEquals(listOf(1, 0), Api.seasons(app, -5).map { it.number })
         val episodes = Api.episodes(app, -5, 1)
