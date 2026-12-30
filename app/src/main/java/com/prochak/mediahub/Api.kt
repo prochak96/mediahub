@@ -369,6 +369,7 @@ object Api {
     private fun smartSearch(context: Context, query: String): List<Title> {
         val personTerm = Regex("(?i)\\b(?:with|starring|featuring|cast of|actor|actress|directed by|director)\\s+(.+)$")
             .find(query)?.groupValues?.get(1)?.trim()
+            ?: query.trim().takeIf { it.split(Regex("\\s+")).size >= 2 }
         val keywordTerm = query
             .replace(Regex("(?i)\\b(?:with|starring|featuring|cast of|actor|actress|directed by|director)\\s+.+$"), " ")
             .replace(Regex("(?i)\\b(?:find|show me|recommend|movies?|films?|shows?|series|about|plot|story|based on|involving|where|whose|that|which|the|a|an)\\b"), " ")
