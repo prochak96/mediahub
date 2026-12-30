@@ -359,9 +359,9 @@ object Api {
         return searchTitles(reply)
     }
 
-    private fun searchTitles(reply: JSONObject): List<Title> =
+    private fun searchTitles(reply: JSONObject, forcedType: String? = null): List<Title> =
         objects(tmdbResults(reply)).mapNotNull {
-            val type = it.optString("media_type")
+            val type = forcedType ?: it.optString("media_type")
             if (type != "movie" && type != "tv") return@mapNotNull null
             title(it, type)
         }
@@ -385,7 +385,7 @@ object Api {
                     if (id <= 0) continue
                     for (type in listOf("movie", "tv")) {
                         val path = "/discover/$type?include_adult=false&with_people=$id&sort_by=popularity.desc"
-                        runCatching { searchTitles(tmdb(context, path, interactive = true).put("media_type", type)) }
+                        runCatching { searchTitles(tmdb(context, path, interactive = true), type) }
                             .getOrNull()?.let(found::addAll)
                     }
                 }
@@ -400,8 +400,8 @@ object Api {
                 if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
                     val path = "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}&sort_by=popularity.desc"
                     runCatching {
-                        val reply = tmdb(context, path, interactive = true).put("media_type", type)
-                        searchTitles(reply)
+                        val reply = tmdb(context, path, interactive = true)
+                        searchTitles(reply, type)
                     }.getOrNull()?.let(found::addAll)
                 }
             }
