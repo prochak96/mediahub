@@ -60,7 +60,7 @@ class MainActivity : Activity() {
         val bar = Ui.line(this)
         bar.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 4))
         if (wide) bar.addView(Ui.space(this, Ui.text(this, "MediaHub", 20f, Ui.ACCENT, bold = true), end = 24))
-        input = Ui.field(this, "Search films and shows", InputType.TYPE_CLASS_TEXT).apply {
+        input = Ui.field(this, "Search titles, plot, themes or cast", InputType.TYPE_CLASS_TEXT).apply {
             id = 1 // keeps the text when the screen rotates
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setSingleLine()
@@ -222,7 +222,7 @@ class MainActivity : Activity() {
             return
         }
         searching(true)
-        note(if (words.length >= 2) "Searching…" else "Enter at least two characters.")
+        note(if (words.length >= 2) "Searching titles, plot keywords and cast…" else "Enter at least two characters.")
         if (words.length >= 2) handler.postDelayed({ search(words) }, 300)
     }
 
@@ -239,7 +239,7 @@ class MainActivity : Activity() {
                 results.addView(Ui.pill(this, "Retry search") { search(words) })
                 return@loadSearch
             }
-            if (titles.isEmpty()) return@loadSearch note("No matches.")
+            if (titles.isEmpty()) return@loadSearch note("No matches. Try a plot theme, subject or cast member.")
             Ui.grid(this, results, titles) {
                 Settings.addSearch(this, it.name)
                 Ui.open(this, it)
