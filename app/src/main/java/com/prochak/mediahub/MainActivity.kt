@@ -3,6 +3,13 @@ package com.prochak.mediahub
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -10,7 +17,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Home: a picture of the focused title above rows of things to watch. */
+/**
+ * Home: the search box, which stays at the top, over a picture of the focused title
+ * and rows of things to watch. Typing swaps the rows for results.
+ */
 class MainActivity : Activity() {
     private lateinit var picture: ImageView
     private lateinit var heroTitle: TextView
@@ -23,6 +33,13 @@ class MainActivity : Activity() {
     private var hero: Title? = null
     private var loadedFor = ""
     private var placed = false
+    private lateinit var input: EditText
+    private lateinit var home: LinearLayout
+    private lateinit var found: ScrollView
+    private lateinit var results: LinearLayout
+    private lateinit var recent: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private var sequence = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,16 +55,55 @@ class MainActivity : Activity() {
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
 
         val bar = Ui.line(this)
-        bar.setPadding(side, Ui.dp(this, 18), side, 0)
-        bar.addView(Ui.text(this, if (wide) "MediaHub" else "", 20f, Ui.ACCENT, bold = true),
-            LinearLayout.LayoutParams(0, -2, 1f))
-        fun tab(label: String, screen: Class<*>) = bar.addView(
-            Ui.space(this, Ui.pill(this, label) { startActivity(Intent(this, screen)) }, start = 8),
-        )
-        tab("Search", SearchActivity::class.java)
-        tab("Settings", SettingsActivity::class.java)
-        tab("Open link", LinkActivity::class.java)
+        bar.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 4))
+        if (wide) bar.addView(Ui.space(this, Ui.text(this, "MediaHub", 20f, Ui.ACCENT, bold = true), end = 24))
+        input = Ui.field(this, "Search films and shows", InputType.TYPE_CLASS_TEXT).apply {
+            id = 1 // keeps the text when the screen rotates
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setSingleLine()
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10))
+        }
+        bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        fun tool(icon: Int, label: String, screen: Class<*>) {
+            val button = ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(Ui.TEXT)
+                contentDescription = label
+                tooltipText = label
+                background = Ui.states(
+                    Ui.shape(this@MainActivity, Ui.SURFACE_2, 22, Ui.ACCENT),
+                    Ui.shape(this@MainActivity, Ui.SURFACE, 22),
+                )
+                val pad = Ui.dp(this@MainActivity, 10)
+                setPadding(pad, pad, pad, pad)
+                isFocusable = true
+                isClickable = true
+                setOnClickListener { startActivity(Intent(this@MainActivity, screen)) }
+                Ui.lift(this, 1.12f)
+            }
+            bar.addView(button, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply {
+                marginStart = Ui.dp(this@MainActivity, 10)
+            })
+        }
+        tool(R.drawable.ic_link, "Open link", LinkActivity::class.java)
+        tool(R.drawable.ic_settings, "Settings", SettingsActivity::class.java)
         page.addView(bar)
+
+        recent = Ui.column(this)
+        recent.visibility = View.GONE
+        page.addView(recent)
+
+        home = Ui.column(this)
+        home.clipChildren = true
+        page.addView(home, LinearLayout.LayoutParams(-1, 0, 1f))
+        results = Ui.column(this)
+        results.setPadding(side, 0, side, Ui.dp(this, 28))
+        found = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(results)
+        }
+        page.addView(found, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // the focused title: fixed above the rows on a TV, scrolling with them on a phone
         val about = Ui.column(this)
@@ -63,15 +119,13 @@ class MainActivity : Activity() {
         about.addView(heroAbout, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
         about.addView(heroText, LinearLayout.LayoutParams(width, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
         // a remote opens the card it is on; the button is for touch
-        if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK
-            != android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-        ) {
+        if (!television) {
             about.addView(heroButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         }
 
         val rows = Ui.column(this)
         if (wide) {
-            page.addView(about, LinearLayout.LayoutParams(-1, 0, 0.9f))
+            home.addView(about, LinearLayout.LayoutParams(-1, 0, 0.9f))
         } else {
             val height = Ui.dp(this, resources.configuration.screenHeightDp * 2 / 5)
             rows.addView(about, LinearLayout.LayoutParams(-1, height))
@@ -82,11 +136,107 @@ class MainActivity : Activity() {
         rows.addView(watching)
         rows.addView(mine)
         rows.addView(shelves)
-        page.addView(ScrollView(this).apply {
+        home.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(rows)
         }, LinearLayout.LayoutParams(-1, 0, if (wide) 1.1f else 1f).apply { topMargin = Ui.dp(this@MainActivity, 8) })
         setContentView(root)
+
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = changed()
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        })
+        input.setOnEditorActionListener { _, _, _ ->
+            Settings.addSearch(this, query)
+            handler.removeCallbacksAndMessages(null)
+            search(query)
+            false // lets the keyboard close
+        }
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> showRecent() }
+        // on a touch screen the box must not open the keyboard by itself
+        if (!television) {
+            root.isFocusableInTouchMode = true
+            root.requestFocus()
+        }
+    }
+
+    private val television: Boolean
+        get() = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+
+    private val query: String get() = input.text.toString().trim()
+
+    /** Recent searches, offered while the empty box has the focus. */
+    private fun showRecent() {
+        val list = Settings.recentSearches(this)
+        val wanted = query.isEmpty() && list.isNotEmpty() && (input.hasFocus() || recent.hasFocus())
+        if (wanted == (recent.visibility == View.VISIBLE)) return
+        if (wanted) {
+            recent.removeAllViews()
+            val row = Ui.strip(this, recent)
+            row.setPadding(Ui.side(this), Ui.dp(this, 6), Ui.side(this), Ui.dp(this, 6))
+            for (words in list) {
+                val chip = Ui.pill(this, words) {
+                    input.requestFocus()
+                    input.setText(words)
+                    input.setSelection(words.length)
+                }
+                row.addView(Ui.space(this, chip, end = 10))
+            }
+        }
+        recent.visibility = if (wanted) View.VISIBLE else View.GONE
+    }
+
+    private fun searching(on: Boolean) {
+        found.visibility = if (on) View.VISIBLE else View.GONE
+        home.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
+    private fun note(message: String) {
+        results.removeAllViews()
+        results.addView(Ui.space(this, Ui.text(this, message, 14f, Ui.DIM), top = 16))
+    }
+
+    private fun changed() {
+        handler.removeCallbacksAndMessages(null)
+        sequence++
+        val words = query
+        showRecent()
+        if (words.isEmpty()) {
+            searching(false)
+            results.removeAllViews()
+            return
+        }
+        searching(true)
+        if (Settings.get(this, "tmdb_api_key").isEmpty()) return note("Add your keys in Settings to start.")
+        if (results.childCount == 0) note("Searching…")
+        if (words.length >= 2) handler.postDelayed({ search(words) }, 300)
+    }
+
+    private fun search(words: String) {
+        if (words.isEmpty()) return
+        val mine = ++sequence
+        Api.load({ Api.search(this, words) }) { reply ->
+            if (mine != sequence || isDestroyed) return@load
+            val titles = reply.getOrElse { return@load note(it.message ?: "Search failed") }
+            if (titles.isEmpty()) return@load note("No matches.")
+            Ui.grid(this, results, titles) {
+                Settings.addSearch(this, it.name)
+                Ui.open(this, it)
+            }
+        }
+    }
+
+    /** Back leaves the search before it leaves the app. */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (query.isEmpty()) {
+            @Suppress("DEPRECATION")
+            return super.onBackPressed()
+        }
+        input.setText("")
+        input.requestFocus()
     }
 
     override fun onResume() {
@@ -191,6 +341,8 @@ class MainActivity : Activity() {
                     if (hero == null && titles.isNotEmpty()) show(titles.first())
                     if (!placed) {
                         placed = true
+                        // never take the focus from someone typing
+                        if (input.hasFocus() || query.isNotEmpty()) return@load
                         if (watching.childCount > 0) first(watching) else cards.getChildAt(0)?.requestFocus()
                     }
                 }

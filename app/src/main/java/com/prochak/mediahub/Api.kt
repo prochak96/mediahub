@@ -197,6 +197,14 @@ object Api {
         return objects(reply.optJSONArray("streams"))
     }
 
+    fun torboxLibrary(context: Context): JSONObject {
+        val key = Settings.get(context, "torbox_key")
+        if (key.isEmpty()) throw IOException("Add your TorBox key in Settings")
+        val reply = get("https://api.torbox.app/v1/api/torrents/mylist?bypass_cache=true", "Bearer $key", 60_000)
+        if (!reply.optBoolean("success", true)) throw IOException("Couldn't read your TorBox library")
+        return reply
+    }
+
     fun aioStreams(context: Context, type: String, id: String): List<JSONObject> {
         val base = Streams.aioBase(Settings.get(context, "aiostreams"))
         if (!base.startsWith("http")) throw IOException("Add your AIOStreams manifest URL in Settings")

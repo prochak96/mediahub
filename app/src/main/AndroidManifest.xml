@@ -15,7 +15,7 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity android:name=".MainActivity" android:exported="true"
-            android:windowSoftInputMode="stateHidden">
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -24,8 +24,6 @@
         </activity>
 
         <activity android:name=".DetailsActivity" />
-        <activity android:name=".SearchActivity"
-            android:windowSoftInputMode="stateHidden" />
         <activity android:name=".StreamsActivity" />
         <activity android:name=".SettingsActivity" />
         <activity android:name=".SimilarActivity" />

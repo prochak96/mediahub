@@ -7,6 +7,8 @@ A media app for Google TV.
 - Search films and shows, with suggestions and your last five searches
 - Seasons and episodes
 - Torrentio and AIOStreams links, highest resolution first
+- A search box pinned to the top of the home screen
+- Links from Torrentio, AIOStreams and your TorBox library
 - Home with artwork, Continue watching and My list; details pages with episodes
 - Player with its own controls: seek bar, audio and subtitle tracks, speed,
   picture fit, resume, and an Info button for the formats in use

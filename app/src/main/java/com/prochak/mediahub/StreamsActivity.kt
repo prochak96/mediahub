@@ -6,13 +6,14 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
 /** Stream links for a film or an episode, one tab per source, best first. */
 class StreamsActivity : Activity() {
-    private val sources = listOf("Torrentio", "AIOStreams")
-    private val found = arrayOfNulls<Result<List<Stream>>>(2)
+    private val sources = listOf("Torrentio", "AIOStreams", "TorBox library")
+    private val found = arrayOfNulls<Result<List<Stream>>>(3)
     private var tab = 0
     private lateinit var tabs: LinearLayout
     private lateinit var list: LinearLayout
@@ -70,7 +71,14 @@ class StreamsActivity : Activity() {
         tabs = Ui.line(this)
         list = Ui.column(this)
         list.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 28))
-        links.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply {
+        // three tabs don't fit across a narrow phone, so they scroll
+        val tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFocusable = false
+            addView(tabs)
+        }
+        tabs.setPadding(0, Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4))
+        links.addView(tabScroll, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = if (wide) 0 else Ui.dp(this@StreamsActivity, 16)
             marginStart = Ui.dp(this@StreamsActivity, 6)
         })
@@ -87,9 +95,19 @@ class StreamsActivity : Activity() {
         draw()
 
         val screen = Ui.screen(this)
+        // the library is matched by name, so it needs no IMDb id
+        Api.load({
+            Streams.fromLibrary(
+                Api.torboxLibrary(this), title.name, title.year, season, episode,
+                title.language, screen, Settings.get(this, "torbox_key"),
+            )
+        }) {
+            found[2] = it
+            if (!isDestroyed) draw()
+        }
         Api.load({ Api.imdbId(this, season != null, title.id) }) { reply ->
             val imdb = reply.getOrElse { error ->
-                found.indices.forEach { found[it] = Result.failure(error) }
+                for (i in 0..1) found[i] = Result.failure(error)
                 return@load draw()
             }
             val type = if (season == null) "movie" else "series"
@@ -128,7 +146,7 @@ class StreamsActivity : Activity() {
         val message = when {
             result == null -> "Searching…"
             streams == null -> result.exceptionOrNull()?.message ?: "Request failed"
-            streams.isEmpty() -> "Nothing cached found."
+            streams.isEmpty() -> if (tab == 2) "Nothing in your library for this." else "Nothing cached found."
             else -> null
         }
         if (message != null) {

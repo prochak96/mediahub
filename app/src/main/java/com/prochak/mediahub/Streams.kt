@@ -178,6 +178,64 @@ object Streams {
         return list.filter { count.merge(it.res, 1, Int::plus)!! <= 10 } // ten per resolution
     }
 
+    private val videoTypes = setOf("mkv", "mp4", "avi", "m4v", "ts", "m2ts", "mov", "webm", "wmv")
+
+    private fun plain(s: String) = s.lowercase().replace(Regex("[\\p{P}\\p{S}\\s]"), "")
+
+    /**
+     * Files already in the TorBox library that are this film or episode, best first.
+     * The file name decides; an episode file named only "S04E07 …" takes the show's
+     * name from its torrent.
+     */
+    fun fromLibrary(
+        reply: JSONObject, name: String, year: String, season: Int?, episode: Int?,
+        original: String, screen: Screen, key: String,
+    ): List<Stream> {
+        val want = plain(name)
+        fun matches(title: String) = plain(title).let { it == want || it == want + year }
+        val torrents = reply.optJSONArray("data") ?: return emptyList()
+        val list = mutableListOf<Stream>()
+        for (i in 0 until torrents.length()) {
+            val t = torrents.getJSONObject(i)
+            val files = t.optJSONArray("files") ?: continue
+            if (!t.optBoolean("download_present")) continue
+            for (j in 0 until files.length()) {
+                val f = files.getJSONObject(j)
+                val file = f.optString("short_name").ifEmpty { f.optString("name").substringAfterLast('/') }
+                if (file.substringAfterLast('.', "").lowercase() !in videoTypes || "sample" in file.lowercase()) continue
+                val right = if (season != null) {
+                    val m = Regex("^(.*?)[. _-]*(?<![a-z0-9])s(\\d+)[. _-]?e(\\d+)", RegexOption.IGNORE_CASE).find(file)
+                    m != null && m.groupValues[2].toInt() == season && m.groupValues[3].toInt() == episode &&
+                        matches(
+                            m.groupValues[1].ifEmpty {
+                                t.optString("name").split(
+                                    Regex("[. _(\\[-]+(s\\d+|season[. _]?\\d+|complete)", RegexOption.IGNORE_CASE),
+                                )[0]
+                            },
+                        )
+                } else {
+                    val m = Regex("^(.*?)[. _\\-(]+" + (if (year.isEmpty()) "\\d{4}" else year)).find(file)
+                    m != null && matches(m.groupValues[1])
+                }
+                if (!right) continue
+                val q = quality(file, name)
+                if (!q.usable) continue
+                val (tier, spoken) = language(file, "", emptyList(), original)
+                list += Stream(
+                    url = "https://api.torbox.app/v1/api/torrents/requestdl?token=" +
+                        java.net.URLEncoder.encode(key, "UTF-8") +
+                        "&torrent_id=${t.getLong("id")}&file_id=${f.getLong("id")}&redirect=true",
+                    file = file,
+                    label = if (spoken.isEmpty()) q.label else "${q.label}  •  $spoken",
+                    size = sizeText(f.optDouble("size", 0.0), ""),
+                    res = q.res, score = rank(q, tier, screen),
+                )
+            }
+        }
+        val count = HashMap<Int, Int>()
+        return list.sortedByDescending { it.score }.filter { count.merge(it.res, 1, Int::plus)!! <= 10 }
+    }
+
     /** The AIOStreams search API, in the same shape as add-on streams. */
     fun fromAioSearch(results: JSONArray): List<JSONObject> = (0 until results.length()).map { i ->
         val r = results.getJSONObject(i)

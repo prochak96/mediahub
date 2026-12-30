@@ -263,9 +263,17 @@ class PlayerExtras(
         Api.load({
             val wantedId = Streams.streamId(Api.imdbId(activity, true, show), ready.season, ready.episode.number)
             // the same add-on as the one playing now
-            val found = if (source == 1) Api.aioStreams(activity, "series", wantedId)
-            else Api.torrentio(activity, "series", wantedId)
-            Playback.closest(Streams.collect(found, language, name, screen), url, file)
+            fun addon() = Streams.collect(
+                if (source == 1) Api.aioStreams(activity, "series", wantedId)
+                else Api.torrentio(activity, "series", wantedId),
+                language, name, screen,
+            )
+            // playing from the library: stay there if it has the next one too
+            val own = if (source != 2) emptyList() else Streams.fromLibrary(
+                Api.torboxLibrary(activity), name, intent.getStringExtra("year") ?: "",
+                ready.season, ready.episode.number, language, screen, Settings.get(activity, "torbox_key"),
+            )
+            Playback.closest(own.ifEmpty { addon() }, url, file)
         }) {
             if (mine != generation) return@load
             stream = it.getOrNull()

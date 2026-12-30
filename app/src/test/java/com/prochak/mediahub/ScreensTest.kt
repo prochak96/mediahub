@@ -65,6 +65,9 @@ class ScreensTest {
             {"url":"https://x.test/a.mkv","name":"[TB+] Torrentio 4k DV HDR","title":"Harbour.Lights.2019.2160p.DV.HDR10+.WEB-DL-GRP.mkv 💾 22.4 GB"},
             {"url":"https://x.test/b.mkv","name":"[TB+] Torrentio 4k","title":"Harbour.Lights.2019.2160p.HDR.BluRay.ITA.ENG-OTHER.mkv 💾 18.1 GB"},
             {"url":"https://x.test/c.mkv","name":"[TB+] Torrentio 1080p","title":"Harbour.Lights.2019.1080p.WEB-DL-GRP.mkv 💾 4.2 GB"}]}"""
+        "api.torbox.app" in url -> """{"success":true,"data":[{"id":5,"name":"Harbour Lights","download_present":true,"files":[
+            {"id":1,"short_name":"Harbour.Lights.2019.2160p.HDR.BluRay-OWN.mkv","size":19000000000},
+            {"id":2,"short_name":"Harbour.Lights.2019.1080p.WEB-DL-OWN.mkv","size":4000000000}]}]}"""
         "aio" in url -> """{"streams":[]}"""
         "mdblist" in url -> """{"ratings":[{"source":"imdb","value":8.3},{"source":"tomatoes","value":91}]}"""
         "omdbapi" in url -> """{"Response":"True","Episodes":[{"Episode":"1","imdbRating":"8.8"},{"Episode":"2","imdbRating":"9.1"}]}"""
@@ -156,13 +159,24 @@ class ScreensTest {
         find(activity.window.decorView)!!.scrollBy(0, (260 * activity.resources.displayMetrics.density).toInt())
     }
 
-    @Test fun search() {
+    @Test fun search() = shoot(MainActivity::class.java, "2-search", then = {
+        it.findViewById<android.widget.EditText>(1).setText("har")
+    })
+
+    /** The box stays put, and recent searches appear under it. */
+    @Test fun searchBox() {
         Settings.addSearch(RuntimeEnvironment.getApplication(), "harbour")
-        shoot(SearchActivity::class.java, "2-search", then = {
-            val input = it.findViewById<android.widget.EditText>(1)
-            input.setText("har")
+        shoot(MainActivity::class.java, "2-search-recent", then = {
+            it.findViewById<android.widget.EditText>(1).apply { isFocusableInTouchMode = true; requestFocus() }
         })
     }
+
+    @Test fun libraryTab() = shoot(StreamsActivity::class.java, "5-streams-library", { putTitle(film) }, { activity ->
+        fun find(view: View): android.widget.TextView? =
+            (view as? android.widget.TextView)?.takeIf { it.text.startsWith("TorBox library") || it.text.startsWith("Library") }
+                ?: (view as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        find(activity.window.decorView)!!.performClick()
+    })
 
     @Test fun filmDetails() = shoot(DetailsActivity::class.java, "3-film", { putTitle(film) })
 

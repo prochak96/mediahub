@@ -51,8 +51,11 @@ object Playback {
         val hash = hash(url)
         val group = group(file)
         val res = resolution(file)
+        // a TorBox library link names its torrent instead
+        val torrent = Regex("torrent_id=\\d+&").find(url)?.value
         return streams.maxByOrNull { s ->
             (if (hash != null && s.url.contains(hash, true)) 100 else 0) +
+                (if (torrent != null && torrent in s.url) 100 else 0) +
                 (if (group != null && s.file.contains("-$group")) 10 else 0) +
                 (if (res != null && s.file.contains(res)) 5 else 0)
         }
