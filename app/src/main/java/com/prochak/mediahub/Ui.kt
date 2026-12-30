@@ -228,12 +228,40 @@ object Ui {
         return card to under
     }
 
-    /** A film or show as a poster card; its ratings fill in as they arrive. */
+    /** A film or show as a poster card; its ratings and watch progress fill in as they arrive. */
     fun titleCard(context: Context, t: Title, width: Int = 108, onFocus: (() -> Unit)? = null,
                   onClick: () -> Unit = { open(context, t) }): View {
         val about = listOf(t.year, if (t.tv) "Series" else "").filter { it.isNotEmpty() }.joinToString(" · ")
         val (card, under) = card(context, t.poster, t.name, about, width, width * 3 / 2,
             onFocus = onFocus, onClick = onClick)
+
+        // Films use their own history entry. A series poster represents the most
+        // recently watched episode, while episode cards continue to show per-episode progress.
+        val watched = if (t.tv) {
+            Library.history(context).firstOrNull { it.title.tv && it.title.id == t.id && it.duration > 0L && it.position > 0L }
+        } else {
+            Library.progress(context, t, -1, -1)?.takeIf { it.duration > 0L && it.position > 0L }
+        }
+        if (watched != null) {
+            val picture = card.getChildAt(0) as? FrameLayout
+            picture?.let {
+                val label = if (t.tv) {
+                    "S%02dE%02d · %d%%".format(watched.season, watched.episode, (watched.progress * 100).toInt())
+                } else {
+                    "%d%% watched".format((watched.progress * 100).toInt())
+                }
+                val tag = text(context, label, 10f, Color.WHITE, bold = true, lines = 1).apply {
+                    background = shape(context, 0xCC0A0C10.toInt(), 5)
+                    setPadding(dp(context, 6), dp(context, 4), dp(context, 6), dp(context, 4))
+                }
+                it.addView(tag, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply {
+                    leftMargin = dp(context, 6)
+                    bottomMargin = dp(context, 10)
+                })
+                it.addView(progressBar(context, watched.progress),
+                    FrameLayout.LayoutParams(-1, dp(context, 4), Gravity.BOTTOM))
+            }
+        }
         Ratings.title(context, t.tv, t.id) {
             val first = it.label(t.rating).split("   ").first()
             under.text = listOf(first, t.year).filter { s -> s.isNotEmpty() }.joinToString(" · ")
