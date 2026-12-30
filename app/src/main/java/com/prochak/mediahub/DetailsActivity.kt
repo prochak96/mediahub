@@ -207,9 +207,12 @@ class DetailsActivity : Activity() {
         val captions = HashMap<Int, TextView>()
         var current: View? = null
         for (e in list) {
-            val progress = Library.progress(this, title, shown, e.number)?.progress ?: 0f
+            val watched = Library.progress(this, title, shown, e.number)
+            val progress = watched?.progress ?: 0f
+            val percent = watched?.takeIf { it.position > 0L }?.let { (it.progress * 100).toInt() }
             val about = if (e.available) e.aired else "Not aired yet ${e.aired}".trim()
-            val (card, under) = Ui.card(this, e.still, "${e.number}. ${e.name}", about, 224, 126,
+            val (card, under) = Ui.card(this, e.still, "${e.number}. ${e.name}",
+                percent?.let { "$it% watched · $about" } ?: about, 224, 126,
                 size = "w500", progress = progress) {
                 if (e.available) start(shown to e)
             }
@@ -225,7 +228,8 @@ class DetailsActivity : Activity() {
         Ratings.season(this, title.id, shown) { found ->
             for (e in list.filter { it.available }) {
                 val label = Scores.rating(found[e.number], e.rating) ?: continue
-                captions[e.number]?.text = "$label  ·  ${e.aired}"
+                captions[e.number]?.text = listOf(label, percent?.let { "$it% watched" }, e.aired)
+                    .filter { it != null && it.isNotEmpty() }.joinToString("  · ")
             }
         }
     }
