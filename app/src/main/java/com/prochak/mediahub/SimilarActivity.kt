@@ -20,7 +20,10 @@ class SimilarActivity : Activity() {
         code = savedInstanceState?.getString("code")
         val page = Ui.page(this, "More like " + (intent.getStringExtra("name") ?: "this"))
         list = Ui.column(this)
-        page.addView(Ui.space(this, Ui.pill(this, "← Back to title") { finish() }, top = 12))
+        page.addView(Ui.space(this, Ui.pill(this, "← Back to top list") {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+        }, top = 12))
         page.addView(list)
         show()
     }
