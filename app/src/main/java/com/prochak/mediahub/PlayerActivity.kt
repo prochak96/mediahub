@@ -3,6 +3,7 @@
 package com.prochak.mediahub
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -46,6 +47,7 @@ class PlayerActivity : Activity(), PlayerActions {
     private lateinit var extras: PlayerExtras
     private lateinit var controls: PlayerControls
     private var ticks = 0
+    private var awaitingStartChoice = false
     private lateinit var cast: XRayPanel
     /** The video and everything over it, which makes room for X-Ray. */
     private lateinit var stage: FrameLayout
@@ -61,7 +63,7 @@ class PlayerActivity : Activity(), PlayerActions {
                 extras.tick(it)
                 draw()
                 // keep the place now and then, in case the app is closed abruptly
-                if (++ticks % 20 == 0) remember()
+                if (++ticks % 20 == 0 && !awaitingStartChoice) remember()
             }
             handler.postDelayed(this, 500)
         }
@@ -160,14 +162,41 @@ class PlayerActivity : Activity(), PlayerActions {
                     refresh()
                 }
             })
-            // carry on where this film or episode was left
-            if (position == 0L && titleId != 0) {
+            // Ask before resuming a previously started film or episode. Keep the
+            // player paused at zero until the choice is made, so an accidental Back
+            // cannot overwrite the saved position.
+            val saved = if (position == 0L && titleId != 0)
                 Library.progress(this, intent.title().copy(tv = season >= 0), season, episode)
-                    ?.takeIf { it.started }?.let { position = it.position }
-            }
-            p.setMediaItem(mediaItem(), position)
-            p.playWhenReady = true
+                    ?.takeIf { it.started } else null
+            val resumeAt = saved?.position ?: position
+            val ask = saved != null
+            p.setMediaItem(mediaItem(), if (ask) 0L else position)
             p.prepare()
+            if (ask) {
+                awaitingStartChoice = true
+                AlertDialog.Builder(this)
+                    .setTitle(intent.title().name)
+                    .setMessage("You watched ${(saved!!.progress * 100).toInt()}% of this ${if (season >= 0) "episode" else "movie"}.")
+                    .setPositiveButton("Resume") { _, _ ->
+                        awaitingStartChoice = false
+                        position = resumeAt
+                        p.seekTo(resumeAt)
+                        p.playWhenReady = true
+                        controls.show()
+                    }
+                    .setNegativeButton("Play from beginning") { _, _ ->
+                        awaitingStartChoice = false
+                        position = 0L
+                        p.seekTo(0L)
+                        p.playWhenReady = true
+                        controls.show()
+                    }
+                    .setOnCancelListener { finish() }
+                    .show()
+            } else {
+                awaitingStartChoice = false
+                p.playWhenReady = true
+            }
         }
         refresh()
         handler.post(ticker)
@@ -340,6 +369,7 @@ class PlayerActivity : Activity(), PlayerActions {
 
     /** Saves the place, for Resume and Continue watching. */
     private fun remember() {
+        if (awaitingStartChoice) return
         val p = player ?: return
         if (titleId == 0 || p.duration == C.TIME_UNSET || p.duration <= 0) return
         Library.save(
