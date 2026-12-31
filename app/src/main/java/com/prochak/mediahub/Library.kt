@@ -58,20 +58,37 @@ object Library {
     fun progress(context: Context, t: Title, season: Int, episode: Int): Watched? = history(context)
         .firstOrNull { it.title.tv == t.tv && it.title.id == t.id && it.season == season && it.episode == episode }
 
-    fun isMarkedWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1): Boolean =
-        read(context, "watched").any { watchKey(it) == key(t, season, episode) }
+    fun isMarkedWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1): Boolean {
+        val entries = read(context, "watched")
+        val exact = key(t, season, episode)
+        if (entries.any { watchKey(it) == exact }) return true
+        // A show-level marker also marks every episode as watched.
+        return t.tv && season >= 0 && entries.any { watchKey(it) == key(t, -1, -1) }
+    }
 
     fun markWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1, name: String = "") {
         val entry = json(t).put("season", season).put("episode", episode).put("episodeName", name)
-        val rest = read(context, "watched").filterNot { watchKey(it) == key(t, season, episode) }
-        write(context, "watched", listOf(entry) + rest)
-        // A manually watched item must not retain a misleading resume position.
-        write(context, "history", read(context, "history").filterNot { watchKey(it) == key(t, season, episode) })
+        val showLevel = t.tv && season < 0 && episode < 0
+        val watched = read(context, "watched")
+            .filterNot {
+                if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
+            }
+        write(context, "watched", listOf(entry) + watched)
+        // A show-level action clears all stale episode progress; an episode action clears only itself.
+        write(context, "history", read(context, "history").filterNot {
+            if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
+        })
     }
 
     fun markUnwatched(context: Context, t: Title, season: Int = -1, episode: Int = -1) {
-        write(context, "watched", read(context, "watched").filterNot { watchKey(it) == key(t, season, episode) })
-        write(context, "history", read(context, "history").filterNot { watchKey(it) == key(t, season, episode) })
+        val showLevel = t.tv && season < 0 && episode < 0
+        write(context, "watched", read(context, "watched").filterNot {
+            if (showLevel) same(it, t)
+            else watchKey(it) == key(t, season, episode) || watchKey(it) == key(t, -1, -1)
+        })
+        write(context, "history", read(context, "history").filterNot {
+            if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
+        })
     }
 
     fun save(context: Context, w: Watched) {
