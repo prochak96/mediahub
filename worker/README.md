@@ -29,7 +29,7 @@ The deployed URL is shown by Wrangler (normally `https://mediahub-ai-search.<you
 - Groq is enabled only when both `GROQ_API_KEY` and `GROQ_MODEL` are configured.
 - Provider credentials stay in Cloudflare Worker secrets; they are never packaged in the APK.
 
-OpenRouter's free-model allowance is currently 50 requests/day and 20/minute for accounts that have purchased less than $10 in credits. Limits and available free models can change. See https://openrouter.ai/docs/api_reference/limits.
+OpenRouter's free-model allowance is currently 50 requests/day and 20/minute for accounts that have purchased less than $10 in credits. Each uncached AI search normally makes two model requests (interpretation and ranking); repeated requests are cached for an hour where Cloudflare's edge cache is available. With the default 50-request daily cap, plan for roughly 25 uncached full searches/day if OpenRouter is the only provider. Limits and available free models can change. See https://openrouter.ai/docs/api_reference/limits.
 
 ## Behaviour and privacy
 
