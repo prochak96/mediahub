@@ -194,9 +194,8 @@ async function handle(request, env) {
       const stats = await env.VECTORIZE.describe();
       return reply({
         index: "mediahub-plots",
-        vectorCount: Number(stats.vectorCount || 0),
         dimensions: Number(stats.dimensions || 0),
-        processedUpToDatetime: stats.processedUpToDatetime || null,
+        metric: stats.metric || null,
       });
     }
     if (action === "index") {
