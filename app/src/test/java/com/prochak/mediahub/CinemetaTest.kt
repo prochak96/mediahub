@@ -142,6 +142,21 @@ class CinemetaTest {
         assertTrue(!Api.languageUnchecked("alien", found))
     }
 
+    /** With TMDB blocked and the plot index out of allowance, the model's suggestions still show. */
+    @Test fun suggestedTitlesSurviveTmdbAndIndexFailures() {
+        Settings.set(app, "llm_endpoint", "https://worker.test")
+        Api.fake = { url ->
+            when {
+                url.endsWith("#interpret") -> """{"originalLanguage":"ko","suggestedTitles":[
+                    {"title":"Alien","year":"1979","type":"movie"},{"title":"Made Up","year":"2001","type":"movie"}]}"""
+                "#" in url -> null
+                else -> reply(url)
+            }
+        }
+        assertEquals(listOf("Alien"), Api.search(app, "korean movie about something").map { it.name })
+        Settings.set(app, "llm_endpoint", "")
+    }
+
     @Test fun seasonsAndEpisodesComeFromCinemeta() {
         assertEquals(listOf(1, 0), Api.seasons(app, -5).map { it.number })
         val episodes = Api.episodes(app, -5, 1)

@@ -331,6 +331,7 @@ object Api {
     }
 
     private fun postJson(url: String, body: JSONObject, token: String = ""): JSONObject {
+        fake?.let { return JSONObject(it("$url#${body.optString("action")}") ?: throw IOException("AI search unavailable")) }
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -415,6 +416,9 @@ object Api {
         val interpretedLanguage = plan.optString("originalLanguage").lowercase()
             .takeIf { Regex("^[a-z]{2}$").matches(it) }
         val languageConstraint = requestedLanguage(query) ?: interpretedLanguage
+        val suggested = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
+            // Cinemeta gives no language, so the model's word has to do for those
+            .filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
         val candidates = linkedMapOf<String, Title>()
         val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
@@ -492,18 +496,22 @@ object Api {
                 }
             }
         }
-        val pool = (semanticCandidates.values + candidates.values)
+        val pool = (suggested + semanticCandidates.values + candidates.values)
             .distinctBy { it.tv to it.id }
             .filter { year.isBlank() || it.year == year }
         if (pool.isEmpty()) return null
         val rows = JSONArray()
-        pool.take(60).forEach { t ->
+        pool.filter { it.id > 0 }.take(60).forEach { t ->
             rows.put(JSONObject().put("id", t.id).put("type", if (t.tv) "tv" else "movie")
                 .put("title", t.name).put("year", t.year).put("overview", t.overview.take(320)))
         }
-        val ranked = postJson("$endpoint/search", JSONObject()
-            .put("action", "rank").put("query", query).put("candidates", rows), token)
-            .optJSONArray("ranked") ?: return pool
+        // ranking only tidies the order, so failing at it mustn't lose what was found
+        if (rows.length() == 0) return pool.take(40)
+        val ranked = runCatching {
+            postJson("$endpoint/search", JSONObject()
+                .put("action", "rank").put("query", query).put("candidates", rows), token)
+                .optJSONArray("ranked")
+        }.getOrNull() ?: return pool.take(40)
         val byId = pool.associateBy { "${it.tv}:${it.id}" }
         val ordered = mutableListOf<Title>()
         for (i in 0 until ranked.length()) {
@@ -516,11 +524,33 @@ object Api {
             .take(40)
     }
 
+    /** Titles the model named, kept only if the catalogue has them. */
+    private fun suggestedTitles(context: Context, list: JSONArray?): List<Title> =
+        (0 until minOf(list?.length() ?: 0, 8)).mapNotNull { i ->
+            val wanted = list!!.optJSONObject(i) ?: return@mapNotNull null
+            val name = wanted.optString("title")
+            val year = wanted.optString("year").toIntOrNull()
+            val tv = wanted.optString("type") == "tv"
+            val found = runCatching {
+                try {
+                    tmdbSearch(context, name)
+                } catch (e: IOException) {
+                    if (Thread.currentThread().isInterrupted) throw e
+                    val type = if (tv) "series" else "movie"
+                    catalog(context, "/catalog/$type/top/search=${encode(name)}.json", tv, interactive = true)
+                }
+            }.getOrDefault(emptyList())
+            found.firstOrNull { t ->
+                t.tv == tv && Cinemeta.same(t.name, name) &&
+                    (year == null || t.year.toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } == true)
+            }
+        }
+
     fun search(context: Context, query: String): List<Title> {
         val languageConstraint = requestedLanguage(query)
         if (Settings.get(context, "llm_endpoint").isNotBlank()) {
             val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
-            aiResults?.filter { languageConstraint == null || it.language == languageConstraint }
+            aiResults?.filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
                 ?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         // "alien 1979" narrows by year; natural-language queries also search
