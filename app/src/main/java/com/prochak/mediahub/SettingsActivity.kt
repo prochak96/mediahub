@@ -52,6 +52,12 @@ class SettingsActivity : Activity() {
             add(row, 8)
         }
 
+        heading("AI search")
+        add(Ui.text(this, "Optional Cloudflare Worker URL. The Worker keeps Groq/OpenRouter keys off the device.", 13f, Ui.DIM), 8)
+        val aiEndpoint = Ui.field(this, "https://your-worker.workers.dev", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        aiEndpoint.setText(Settings.get(this, "llm_endpoint"))
+        add(aiEndpoint, 6)
+
         heading("Accounts and keys")
         val labels = mapOf(
             "tmdb_api_key" to "TMDB API key or read access token",
@@ -63,6 +69,7 @@ class SettingsActivity : Activity() {
             "opensubtitles_api_key" to "OpenSubtitles API key (subtitle downloads)",
             "opensubtitles_username" to "OpenSubtitles username (optional, more downloads)",
             "opensubtitles_password" to "OpenSubtitles password (optional)",
+            "llm_access_token" to "AI search Worker access token (optional; must match Worker APP_TOKEN)",
         )
         for (key in Settings.keys) {
             add(Ui.text(this, labels.getValue(key), 13f, Ui.DIM), 12)
@@ -81,6 +88,7 @@ class SettingsActivity : Activity() {
             for (key in Settings.keys) {
                 Settings.set(this, key, pasted[key] ?: fields.getValue(key).text.toString())
             }
+            Settings.set(this, "llm_endpoint", pasted["llm_endpoint"] ?: aiEndpoint.text.toString())
             for (key in listOf("skipsegments", "autonext", "subtitles", "subtitle_languages", "releasefilter")) pasted[key]?.let { Settings.set(this, key, it) }
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()
