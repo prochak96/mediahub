@@ -106,7 +106,7 @@ async function handle(request, env) {
   try {
     if (action === "interpret") {
       const result = await cachedModel("interpret", query, null, 3600, () => complete(env,
-        "You convert natural-language movie and TV discovery requests into TMDB search concepts. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType. keywordQueries must be an array of 2 to 5 short, distinct, independently searchable concepts: include important setting, genre, plot, mood, and subject terms where relevant. Do not combine unrelated concepts into one long phrase. For example, for \"psychological thriller set on an island\", use concepts such as \"island\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person.",
+        "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person. Treat language and industry requests as hard constraints, not preferences."",
         query, 500));
       return reply({
         titleQuery: typeof result.titleQuery === "string" ? result.titleQuery.slice(0, 120) : "",
@@ -115,7 +115,8 @@ async function handle(request, env) {
         keywordQueries: Array.isArray(result.keywordQueries)
           ? [...new Set(result.keywordQueries.filter(item => typeof item === "string").map(item => item.trim()).filter(Boolean).map(item => item.slice(0, 80)))].slice(0, 5)
           : (typeof result.keywordQuery === "string" && result.keywordQuery.trim() ? [result.keywordQuery.trim().slice(0, 80)] : []),
-        year: /^\\d{4}$/.test(String(result.year || "")) ? String(result.year) : "",
+        year: /^\d{4}$/.test(String(result.year || "")) ? String(result.year) : "",
+        originalLanguage: /^[a-z]{2}$/i.test(String(result.originalLanguage || "")) ? String(result.originalLanguage).toLowerCase() : "",
         mediaType: ["movie", "tv"].includes(result.mediaType) ? result.mediaType : "both",
       });
     }
