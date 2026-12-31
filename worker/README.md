@@ -36,3 +36,27 @@ Groq's free developer tier has model-specific rate and token limits; check the c
 The Worker receives search text and, for ranking, a short list of candidate titles, years and plot summaries. It does not receive TMDB credentials, playback URLs, watch history or account credentials. The Worker refuses requests until `APP_TOKEN` is configured and the matching token is entered in the app.
 
 If the Worker is not configured or an AI request fails, MediaHub silently falls back to its existing TMDB/Cinemeta search.
+
+## Plot-based semantic search (second-stage setup)
+
+The Worker can now retrieve films and series by the meaning of their plot summaries, independently of TMDB keyword tags. It uses Cloudflare Workers AI embeddings (`@cf/baai/bge-base-en-v1.5`, 768 dimensions) and a Cloudflare Vectorize index. TMDB remains the source of catalogue metadata; the embedding model does not invent titles.
+
+### One-time Cloudflare setup
+
+1. In the Cloudflare dashboard, open **Workers & Pages → Vectorize** and create an index named `mediahub-plots` with **768 dimensions** and **Cosine** distance. The dimension must match the embedding model and cannot be changed later.
+2. Ensure the Worker deployment uses the bindings in `wrangler.toml`: Workers AI binding `AI`, and Vectorize binding `VECTORIZE` pointing to `mediahub-plots`.
+3. Add these Worker secrets (Settings → Variables and Secrets):
+   - `TMDB_API_KEY`: a TMDB API key used only by the private catalogue indexer.
+   - `INDEX_TOKEN`: a long random token used only by the protected index endpoint.
+   - Keep the existing `APP_TOKEN`, `GROQ_API_KEY`, and optional `OPENROUTER_API_KEY`.
+4. In GitHub repository **Settings → Secrets and variables → Actions**, add:
+   - `MEDIAHUB_WORKER_URL`: the Worker base URL, with no `/search` suffix.
+   - `MEDIAHUB_INDEX_TOKEN`: the same value as the Worker `INDEX_TOKEN`.
+
+### Populate or refresh the catalogue
+
+Run **Actions → Index MediaHub plot catalogue → Run workflow**. The default is 100 popular pages for movies and 100 for TV (up to 2,000 entries of each type). You can select 1–500 pages per type. Each page is embedded and upserted; rerunning safely updates existing IDs and adds new titles. Start with the default to validate the setup before asking it to index more pages.
+
+This is a popularity-ordered starter catalogue, not every title ever listed by TMDB. Search still combines semantic results with direct title, people and keyword discovery. Re-run the workflow periodically to refresh popular titles. If the index is empty, semantic retrieval returns no matches and normal TMDB search continues to work.
+
+The indexer is protected by `INDEX_TOKEN`, separate from the app's `APP_TOKEN`. Never put either token or the TMDB key in the app, Lua file, or a public repository.
