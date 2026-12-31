@@ -205,11 +205,13 @@ class DetailsActivity : Activity() {
         val row = Ui.strip(this, episodes)
         val shown = season
         val captions = HashMap<Int, TextView>()
+        val percentages = HashMap<Int, Int>()
         var current: View? = null
         for (e in list) {
             val watched = Library.progress(this, title, shown, e.number)
             val progress = watched?.progress ?: 0f
             val percent = watched?.takeIf { it.position > 0L }?.let { (it.progress * 100).toInt() }
+            if (percent != null) percentages[e.number] = percent
             val about = if (e.available) e.aired else "Not aired yet ${e.aired}".trim()
             val (card, under) = Ui.card(this, e.still, "${e.number}. ${e.name}",
                 percent?.let { "$it% watched · $about" } ?: about, 224, 126,
@@ -228,8 +230,8 @@ class DetailsActivity : Activity() {
         Ratings.season(this, title.id, shown) { found ->
             for (e in list.filter { it.available }) {
                 val label = Scores.rating(found[e.number], e.rating) ?: continue
-                captions[e.number]?.text = listOf(label, percent?.let { "$it% watched" }, e.aired)
-                    .filter { it != null && it.isNotEmpty() }.joinToString("  · ")
+                captions[e.number]?.text = listOfNotNull(label, percentages[e.number]?.let { "$it% watched" }, e.aired)
+                    .filter { it.isNotEmpty() }.joinToString("  · ")
             }
         }
     }
