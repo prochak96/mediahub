@@ -1,0 +1,38 @@
+# MediaHub AI search Worker
+
+This optional Cloudflare Worker adds natural-language interpretation and semantic ranking to MediaHub search. TMDB remains the catalogue source: the model only interprets the query and ranks real TMDB candidates supplied by the Android app.
+
+## Deploy
+
+1. Install Wrangler and authenticate with Cloudflare:
+   `npm install -g wrangler`
+   `wrangler login`
+2. From this directory, configure at least one provider:
+   - OpenRouter (recommended default; free model router):
+     `wrangler secret put OPENROUTER_API_KEY`
+   - Or Groq:
+     `wrangler secret put GROQ_API_KEY`
+     `wrangler secret put GROQ_MODEL` (use a model currently available to your Groq account)
+3. Optional: protect your endpoint with a shared app token:
+   `wrangler secret put APP_TOKEN`
+   If set, enter the same value in MediaHub Settings.
+4. Deploy:
+   `wrangler deploy`
+
+The deployed URL is shown by Wrangler (normally `https://mediahub-ai-search.<your-subdomain>.workers.dev`). Enter it under **Settings → AI search** in MediaHub.
+
+## Provider selection and fallback
+
+- By default, OpenRouter is tried first, using `openrouter/free`, then Groq if both credentials are configured.
+- Set `LLM_PROVIDER=groq` as a Worker variable to try Groq first.
+- Set `OPENROUTER_MODEL` to a specific free model ID (including its `:free` suffix) if you don't want the free-model router.
+- Groq is enabled only when both `GROQ_API_KEY` and `GROQ_MODEL` are configured.
+- Provider credentials stay in Cloudflare Worker secrets; they are never packaged in the APK.
+
+OpenRouter's free-model allowance is currently 50 requests/day and 20/minute for accounts that have purchased less than $10 in credits. Limits and available free models can change. See https://openrouter.ai/docs/api_reference/limits.
+
+## Behaviour and privacy
+
+The Worker receives search text and, for ranking, a short list of candidate titles, years and plot summaries. It does not receive TMDB credentials, playback URLs, watch history or account credentials. Keep the endpoint private with `APP_TOKEN` if you do not want it publicly callable.
+
+If the Worker is not configured or an AI request fails, MediaHub silently falls back to its existing TMDB/Cinemeta search.
