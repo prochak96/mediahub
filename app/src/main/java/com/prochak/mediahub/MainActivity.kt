@@ -1,0 +1,400 @@
+package com.prochak.mediahub
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Home: the search box, which stays at the top, over a picture of the focused title
+ * and rows of things to watch. Typing swaps the rows for results.
+ */
+class MainActivity : Activity() {
+    private lateinit var picture: ImageView
+    private lateinit var heroTitle: TextView
+    private lateinit var heroAbout: LinearLayout
+    private lateinit var heroText: TextView
+    private lateinit var heroButton: TextView
+    private lateinit var watching: LinearLayout
+    private lateinit var mine: LinearLayout
+    private lateinit var shelves: LinearLayout
+    private var hero: Title? = null
+    private var loadedFor: String? = null
+    /** Whether the rows came from Cinemeta because TMDB didn't answer. */
+    private var fallback = false
+    private var filling = 0
+    private lateinit var input: EditText
+    private lateinit var home: LinearLayout
+    private lateinit var found: ScrollView
+    private lateinit var results: LinearLayout
+    private lateinit var recent: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private var sequence = 0
+    private var pendingSearch: java.util.concurrent.Future<*>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val side = Ui.side(this)
+        val wide = Ui.wide(this)
+        val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
+        picture = Ui.backdrop(this, root)
+
+        val page = Ui.column(this)
+        page.fitsSystemWindows = true
+        // the scrolling rows must stay inside their own area
+        page.clipChildren = true
+        root.addView(page, FrameLayout.LayoutParams(-1, -1))
+
+        val bar = Ui.line(this)
+        bar.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 4))
+        if (wide) bar.addView(Ui.space(this, Ui.text(this, "MediaHub", 20f, Ui.ACCENT, bold = true), end = 24))
+        input = Ui.field(this, "Search titles, plot, themes or cast", InputType.TYPE_CLASS_TEXT).apply {
+            id = 1 // keeps the text when the screen rotates
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setSingleLine()
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isEnabled = true
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10))
+        }
+        bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        fun tool(icon: Int, label: String, screen: Class<*>) {
+            val button = ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(Ui.TEXT)
+                contentDescription = label
+                tooltipText = label
+                background = Ui.states(
+                    Ui.shape(this@MainActivity, Ui.SURFACE_2, 22, Ui.ACCENT),
+                    Ui.shape(this@MainActivity, Ui.SURFACE, 22),
+                )
+                val pad = Ui.dp(this@MainActivity, 10)
+                setPadding(pad, pad, pad, pad)
+                isFocusable = true
+                isClickable = true
+                setOnClickListener { startActivity(Intent(this@MainActivity, screen)) }
+                Ui.lift(this, 1.12f)
+            }
+            bar.addView(button, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply {
+                marginStart = Ui.dp(this@MainActivity, 10)
+            })
+        }
+        tool(R.drawable.ic_link, "Open link", LinkActivity::class.java)
+        tool(R.drawable.ic_settings, "Settings", SettingsActivity::class.java)
+        page.addView(bar)
+
+        recent = Ui.column(this)
+        recent.visibility = View.GONE
+        page.addView(recent)
+
+        home = Ui.column(this)
+        home.clipChildren = true
+        page.addView(home, LinearLayout.LayoutParams(-1, 0, 1f))
+        results = Ui.column(this)
+        results.setPadding(side, 0, side, Ui.dp(this, 28))
+        found = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(results)
+        }
+        page.addView(found, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // the focused title: fixed above the rows on a TV, scrolling with them on a phone
+        val about = Ui.column(this)
+        about.gravity = android.view.Gravity.BOTTOM
+        about.setPadding(side, 0, side, Ui.dp(this, 8))
+        val width = if (wide) Ui.dp(this, 480) else -1
+        heroTitle = Ui.text(this, "", if (wide) 30f else 24f, bold = true, lines = 2)
+        heroAbout = Ui.line(this)
+        heroText = Ui.text(this, "", 13f, Ui.DIM, lines = if (wide) 3 else 2)
+        heroText.setLineSpacing(0f, 1.2f)
+        heroButton = Ui.pill(this, "View details", primary = true) { hero?.let { Ui.open(this, it) } }
+        about.addView(heroTitle, LinearLayout.LayoutParams(width, -2))
+        about.addView(heroAbout, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
+        about.addView(heroText, LinearLayout.LayoutParams(width, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
+        // a remote opens the card it is on; the button is for touch
+        if (!television) {
+            about.addView(heroButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
+        }
+
+        val rows = Ui.column(this)
+        if (wide) {
+            home.addView(about, LinearLayout.LayoutParams(-1, 0, 0.9f))
+        } else {
+            val height = Ui.dp(this, resources.configuration.screenHeightDp * 2 / 5)
+            rows.addView(about, LinearLayout.LayoutParams(-1, height))
+        }
+        watching = Ui.column(this)
+        mine = Ui.column(this)
+        shelves = Ui.column(this)
+        rows.addView(watching)
+        rows.addView(mine)
+        rows.addView(shelves)
+        home.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(rows)
+        }, LinearLayout.LayoutParams(-1, 0, if (wide) 1.1f else 1f).apply { topMargin = Ui.dp(this@MainActivity, 8) })
+        setContentView(root)
+        heroTitle.text = "Browse films and shows"
+        heroText.text = "Search or browse while the catalogue loads."
+        heroButton.visibility = View.GONE
+
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = changed()
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        })
+        input.setOnEditorActionListener { _, _, _ ->
+            Settings.addSearch(this, query)
+            handler.removeCallbacksAndMessages(null)
+            search(query)
+            false // lets the keyboard close
+        }
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> showRecent() }
+        // on a touch screen the box must not open the keyboard by itself
+        if (television) {
+            // An empty/blocked catalogue must never leave the remote without a target.
+            input.requestFocus()
+        } else {
+            root.isFocusableInTouchMode = true
+            root.requestFocus()
+        }
+    }
+
+    private val television: Boolean
+        get() = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+
+    private val query: String get() = input.text.toString().trim()
+
+    /** Recent searches, offered while the empty box has the focus. */
+    private fun showRecent() {
+        val list = Settings.recentSearches(this)
+        val wanted = query.isEmpty() && list.isNotEmpty() && (input.hasFocus() || recent.hasFocus())
+        if (wanted == (recent.visibility == View.VISIBLE)) return
+        if (wanted) {
+            recent.removeAllViews()
+            val row = Ui.strip(this, recent)
+            row.setPadding(Ui.side(this), Ui.dp(this, 6), Ui.side(this), Ui.dp(this, 6))
+            for (words in list) {
+                val chip = Ui.pill(this, words) {
+                    input.requestFocus()
+                    input.setText(words)
+                    input.setSelection(words.length)
+                }
+                row.addView(Ui.space(this, chip, end = 10))
+            }
+        }
+        recent.visibility = if (wanted) View.VISIBLE else View.GONE
+    }
+
+    private fun searching(on: Boolean) {
+        found.visibility = if (on) View.VISIBLE else View.GONE
+        home.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
+    private fun note(message: String) {
+        results.removeAllViews()
+        results.addView(Ui.space(this, Ui.text(this, message, 14f, Ui.DIM), top = 16))
+    }
+
+    private fun changed() {
+        handler.removeCallbacksAndMessages(null)
+        sequence++
+        pendingSearch?.cancel(true)
+        val words = query
+        showRecent()
+        if (words.isEmpty()) {
+            searching(false)
+            results.removeAllViews()
+            return
+        }
+        searching(true)
+        note(if (words.length >= 2) "Searching titles, plot keywords and cast…" else "Enter at least two characters.")
+        if (words.length >= 2) handler.postDelayed({ search(words) }, 300)
+    }
+
+    private fun search(words: String) {
+        if (words.isEmpty()) return
+        val mine = ++sequence
+        searching(true)
+        note("Searching…")
+        pendingSearch?.cancel(true)
+        pendingSearch = Api.loadSearch(this, words) { reply ->
+            if (mine != sequence || isDestroyed) return@loadSearch
+            val titles = reply.getOrElse {
+                note("Search providers unavailable. Try again.")
+                results.addView(Ui.pill(this, "Retry search") { search(words) })
+                return@loadSearch
+            }
+            if (titles.isEmpty()) return@loadSearch note("No matches. Try a plot theme, subject or cast member.")
+            Ui.grid(this, results, titles) {
+                Settings.addSearch(this, it.name)
+                Ui.open(this, it)
+            }
+        }
+    }
+
+    /** Back leaves the search before it leaves the app. */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (query.isEmpty()) {
+            @Suppress("DEPRECATION")
+            return super.onBackPressed()
+        }
+        input.setText("")
+        input.requestFocus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val key = Settings.get(this, "tmdb_api_key")
+        personal()
+        if (key != loadedFor) {
+            if (loadedFor != null) Api.retryTmdb()
+            loadedFor = key
+            fill()
+        } else if (key.isNotEmpty() && fallback && !Api.tmdbDown) {
+            fill()
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        pendingSearch?.cancel(true)
+        sequence++
+        filling++
+        super.onDestroy()
+    }
+
+    private fun show(t: Title, note: String = "") {
+        hero = t
+        heroButton.visibility = View.VISIBLE
+        heroTitle.text = t.name
+        Ui.chips(this, heroAbout, listOf(note, t.year, if (t.tv) "Series" else "Film"))
+        heroText.text = t.overview
+        Ui.load(picture, t.backdrop, "w1280")
+        Ratings.title(this, t.tv, t.id) {
+            if (hero?.id != t.id) return@title
+            Ui.chips(this, heroAbout, listOf(note, t.year, if (t.tv) "Series" else "Film") +
+                it.label(t.rating).split("   "))
+        }
+    }
+
+    private fun shelf(into: LinearLayout, name: String): LinearLayout {
+        into.addView(Ui.text(this, name, 16f, bold = true).apply {
+            setPadding(Ui.side(this@MainActivity), Ui.dp(this@MainActivity, 10), 0, 0)
+        })
+        return Ui.strip(this, into)
+    }
+
+    /** Continue watching and My list change while other screens are open. */
+    private fun personal() {
+        val focused = currentFocus
+        watching.removeAllViews()
+        mine.removeAllViews()
+        val resume = Library.continueWatching(this).take(15)
+        if (resume.isNotEmpty()) {
+            val cards = shelf(watching, "Continue watching")
+            for (w in resume) {
+                val where = if (w.title.tv) "S%02dE%02d".format(w.season, w.episode) else "Film"
+                val left = ((w.duration - w.position) / 60_000).coerceAtLeast(0)
+                val state = if (w.finished) "$where · next episode" else "$where · $left min left"
+                val (card, _) = Ui.card(this, w.title.backdrop ?: w.title.poster, w.title.name, state, 192, 108,
+                    size = "w500", progress = w.progress, onFocus = { show(w.title, where) }) {
+                    Ui.open(this, w.title)
+                }
+                cards.addView(card)
+            }
+            if (hero == null) show(resume.first().title)
+        }
+        val saved = Library.myList(this)
+        if (saved.isNotEmpty()) {
+            val cards = shelf(mine, "My list")
+            for (t in saved) cards.addView(Ui.titleCard(this, t, onFocus = { show(t) }))
+        }
+        if (focused != null && !focused.isAttachedToWindow) first(watching)
+    }
+
+    private fun first(rows: LinearLayout) {
+        val strip = rows.getChildAt(1) as? android.widget.HorizontalScrollView ?: return
+        (strip.getChildAt(0) as LinearLayout).getChildAt(0)?.requestFocus()
+    }
+
+    private fun fill() {
+        val round = ++filling
+        shelves.removeAllViews()
+        shelves.addView(message("Loading catalogue… Search and Settings are available."))
+        if (television && currentFocus == null) input.requestFocus()
+        // No TMDB key is required for Cinemeta. Do not wait for a needless probe.
+        if (Settings.get(this, "tmdb_api_key").isEmpty() || Api.tmdbDown) {
+            fill(round, fallback = true)
+            return
+        }
+        Api.load({ Api.checkTmdb(this) }) { reply ->
+            if (round != filling || isDestroyed) return@load
+            fill(round, fallback = !reply.getOrDefault(false))
+        }
+    }
+
+    private fun message(text: String) = Ui.text(this, text, 13f, Ui.DIM).apply {
+        setPadding(Ui.side(this@MainActivity), Ui.dp(this@MainActivity, 10), Ui.side(this@MainActivity), 0)
+    }
+
+    private fun fill(round: Int, fallback: Boolean) {
+        this.fallback = fallback
+        shelves.removeAllViews()
+        if (fallback) {
+            shelves.addView(message("Using Cinemeta catalogue · TMDB unavailable or not configured."))
+            shelves.addView(Ui.space(this, Ui.pill(this, "Retry catalogue") {
+                if (television) input.requestFocus()
+                Api.retryTmdb()
+                fill()
+            }, start = 24, top = 6))
+        }
+        val lists = if (fallback) Cinemeta.rows() else listOf(
+            Triple("Trending films", "/trending/movie/week", false),
+            Triple("Trending shows", "/trending/tv/week", true),
+            Triple("Popular films", "/movie/popular", false),
+            Triple("Popular shows", "/tv/popular", true),
+            Triple("Top rated films", "/movie/top_rated", false),
+            Triple("Top rated shows", "/tv/top_rated", true),
+        )
+        lists.forEach { (name, path, tv) ->
+            val box = Ui.column(this)
+            shelves.addView(box)
+            val cards = shelf(box, name)
+            Api.load({ Api.list(this, path, tv) }) { reply ->
+                if (round != filling || isDestroyed) return@load
+                val titles = reply.getOrElse {
+                    // it answered the check and then stopped: start again from Cinemeta
+                    if (!fallback) {
+                        // Switch once, even for HTTP refusals or malformed responses.
+                        // Invalidate outstanding callbacks from the failed set of rows.
+                        fill(++filling, fallback = true)
+                        return@load
+                    }
+                    cards.addView(Ui.text(this, "Catalogue unavailable. Retry above.", 13f, Ui.DIM))
+                    return@load
+                }
+                for (t in titles) cards.addView(Ui.titleCard(this, t, onFocus = { show(t) }))
+                if (titles.isEmpty()) cards.addView(Ui.text(this, "No titles listed.", 13f, Ui.DIM))
+                if (hero == null && titles.isNotEmpty()) show(titles.first())
+                // Never move focus away from Search or Settings as an async row arrives.
+                if (television && currentFocus == null) input.requestFocus()
+            }
+        }
+    }
+}

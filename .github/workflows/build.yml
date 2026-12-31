@@ -1,0 +1,46 @@
+name: Build APK
+
+on:
+  push:
+    branches-ignore: [ui-shots]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - name: Check AI Worker syntax
+        run: node --check worker/src/index.js
+      - run: gradle testDebugUnitTest assembleDebug --stacktrace
+      # pictures of each screen, for checking the layout: kept on their own branch
+      - name: Publish screenshots
+        if: always()
+        run: |
+          cd app/build/screenshots 2>/dev/null || exit 0
+          git init -q && git checkout -q -b ui-shots
+          git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Screenshots of $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ui-shots
+      - run: cp app/build/outputs/apk/debug/app-debug.apk mediahub.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediahub-apk
+          path: mediahub.apk
+      - name: Publish a test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "test-$GITHUB_RUN_NUMBER" mediahub.apk
+          --target "$GITHUB_SHA" --prerelease
+          --title "Test build $GITHUB_RUN_NUMBER"
+          --notes "Debug build for testing on the TV."

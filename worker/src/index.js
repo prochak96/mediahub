@@ -1,0 +1,248 @@
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Content-Type": "application/json; charset=utf-8",
+};
+
+function reply(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: cors });
+}
+
+function parseJson(text) {
+  const clean = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const start = clean.indexOf("{");
+  const end = clean.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("Model did not return JSON");
+  return JSON.parse(clean.slice(start, end + 1));
+}
+
+function providers(env) {
+  const groq = env.GROQ_API_KEY && env.GROQ_MODEL
+    ? { name: "groq", url: "https://api.groq.com/openai/v1/chat/completions", key: env.GROQ_API_KEY, model: env.GROQ_MODEL }
+    : null;
+  const openrouter = env.OPENROUTER_API_KEY
+    ? { name: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "openrouter/free" }
+    : null;
+  const ordered = env.LLM_PROVIDER === "groq" ? [groq, openrouter] : [openrouter, groq];
+  return ordered.filter(Boolean);
+}
+
+async function complete(env, system, user, maxTokens) {
+  const configured = providers(env);
+  if (!configured.length) throw new Error("Configure an OpenRouter key or a Groq key and model");
+  let lastError;
+  for (const provider of configured) {
+    try {
+      const response = await fetch(provider.url, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${provider.key}`,
+          "Content-Type": "application/json",
+          ...(provider.name === "openrouter" ? { "HTTP-Referer": "https://mediahub.local", "X-Title": "MediaHub" } : {}),
+        },
+        body: JSON.stringify({
+          model: provider.model,
+          temperature: 0.1,
+          max_tokens: maxTokens,
+          messages: [{ role: "system", content: system }, { role: "user", content: user }],
+        }),
+      });
+      if (!response.ok) {
+        lastError = new Error(`${provider.name} returned HTTP ${response.status}`);
+        continue;
+      }
+      const payload = await response.json();
+      const content = payload.choices?.[0]?.message?.content;
+      if (typeof content !== "string" || !content.trim()) throw new Error("Empty model response");
+      return parseJson(content);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("No configured model provider succeeded");
+}
+
+async function cachedModel(action, query, candidates, ttlSeconds, work) {
+  const cache = globalThis.caches?.default;
+  let keyRequest;
+  if (cache) {
+    try {
+      const raw = JSON.stringify({ action, query, candidates: candidates || [] });
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+      const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      keyRequest = new Request(`https://mediahub-ai-cache.invalid/${hash}`);
+      const hit = await cache.match(keyRequest);
+      if (hit) return await hit.json();
+    } catch { keyRequest = null; }
+  }
+  const result = await work();
+  if (cache && keyRequest) {
+    try {
+      await cache.put(keyRequest, new Response(JSON.stringify(result), {
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
+      }));
+    } catch { /* Cache is an optimization; never fail a search because of it. */ }
+  }
+  return result;
+}
+
+
+const EMBEDDING_MODEL = "@cf/baai/bge-base-en-v1.5";
+
+async function embedTexts(env, texts) {
+  if (!env.AI) throw new Error("Workers AI binding is not configured");
+  const response = await env.AI.run(EMBEDDING_MODEL, { text: texts });
+  if (!Array.isArray(response?.data)) throw new Error("Embedding model returned no vectors");
+  return response.data;
+}
+
+async function indexCatalogPage(env, type, page) {
+  if (!env.TMDB_API_KEY) throw new Error("Configure TMDB_API_KEY as a Worker secret");
+  if (!env.AI || !env.VECTORIZE) throw new Error("Configure Workers AI and Vectorize bindings");
+  const isV3Key = /^[a-f0-9]{32}$/i.test(env.TMDB_API_KEY);
+  const url = "https://api.themoviedb.org/3/discover/" + type
+    + "?include_adult=false&include_video=false&sort_by=popularity.desc&page=" + page
+    + (isV3Key ? "&api_key=" + encodeURIComponent(env.TMDB_API_KEY) : "");
+  const response = await fetch(url, isV3Key ? {} : { headers: { Authorization: "Bearer " + env.TMDB_API_KEY } });
+  if (!response.ok) throw new Error("TMDB catalogue request failed: HTTP " + response.status);
+  const payload = await response.json();
+  const rows = (payload.results || []).filter(item => item && item.id && item.overview
+    && (item.title || item.name));
+  if (!rows.length) return { indexed: 0, page, totalPages: payload.total_pages || 0 };
+  const texts = rows.map(item => {
+    const title = item.title || item.name || "";
+    const year = (item.release_date || item.first_air_date || "").slice(0, 4);
+    return title + ". " + year + ". " + (item.overview || "");
+  });
+  const vectors = await embedTexts(env, texts);
+  const records = rows.map((item, i) => ({
+    id: type + "-" + item.id,
+    values: vectors[i],
+    metadata: {
+      type,
+      tmdbId: item.id,
+      title: String(item.title || item.name || "").slice(0, 180),
+      year: (item.release_date || item.first_air_date || "").slice(0, 4),
+      language: String(item.original_language || "en").slice(0, 8),
+      overview: String(item.overview || "").slice(0, 900),
+      posterPath: String(item.poster_path || ""),
+      backdropPath: String(item.backdrop_path || ""),
+      rating: Number(item.vote_average || 0),
+    },
+  })).filter(record => Array.isArray(record.values) && record.values.length === 768);
+  if (records.length) await env.VECTORIZE.upsert(records);
+  return { indexed: records.length, page, totalPages: payload.total_pages || 0, type };
+}
+
+async function semanticSearch(env, query, language, limit) {
+  if (!env.AI || !env.VECTORIZE) return { results: [], indexReady: false };
+  const vectors = await embedTexts(env, [query]);
+  if (!vectors[0]) throw new Error("Could not embed search query");
+  const filter = language ? { language: { $eq: language } } : undefined;
+  const response = await env.VECTORIZE.query(vectors[0], {
+    topK: Math.max(1, Math.min(60, Number(limit) || 40)),
+    returnMetadata: "all",
+    ...(filter ? { filter } : {}),
+  });
+  const results = (response.matches || []).map(match => {
+    const m = match.metadata || {};
+    return {
+      id: Number(m.tmdbId),
+      type: m.type === "tv" ? "tv" : "movie",
+      title: String(m.title || ""),
+      year: String(m.year || ""),
+      language: String(m.language || "en"),
+      overview: String(m.overview || ""),
+      posterPath: String(m.posterPath || ""),
+      backdropPath: String(m.backdropPath || ""),
+      rating: Number(m.rating || 0),
+      score: Number(match.score || 0),
+    };
+  }).filter(item => Number.isInteger(item.id) && item.id > 0 && item.title);
+  return { results, indexReady: true };
+}
+
+async function handle(request, env) {
+  if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (request.method !== "POST") return reply({ error: "POST required" }, 405);
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (length > 48_000) return reply({ error: "Request too large" }, 413);
+  let input;
+  try { input = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
+  const action = input.action;
+  const adminAction = action === "index";
+  const requiredToken = adminAction ? env.INDEX_TOKEN : env.APP_TOKEN;
+  if (!requiredToken) return reply({ error: adminAction ? "Worker INDEX_TOKEN is not configured" : "Worker APP_TOKEN is not configured" }, 503);
+  if (request.headers.get("Authorization") !== "Bearer " + requiredToken) return reply({ error: "Unauthorized" }, 401);
+  const query = typeof input.query === "string" ? input.query.trim().slice(0, 300) : "";
+  if (!adminAction && !query) return reply({ error: "A search query is required" }, 400);
+
+  try {
+    if (action === "index") {
+      const type = input.type === "tv" ? "tv" : input.type === "movie" ? "movie" : "";
+      const page = Math.max(1, Math.min(500, Math.floor(Number(input.page) || 1)));
+      if (!type) return reply({ error: "type must be movie or tv" }, 400);
+      return reply(await indexCatalogPage(env, type, page));
+    }
+    if (action === "semantic") {
+      const language = /^[a-z]{2}$/i.test(String(input.originalLanguage || ""))
+        ? String(input.originalLanguage).toLowerCase() : "";
+      return reply(await semanticSearch(env, query, language, input.limit));
+    }
+    if (action === "interpret") {
+      const result = await cachedModel("interpret", query, null, 3600, () => complete(env,
+        "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person. Treat language and industry requests as hard constraints, not preferences.",
+        query, 500));
+      return reply({
+        titleQuery: typeof result.titleQuery === "string" ? result.titleQuery.slice(0, 120) : "",
+        personQuery: typeof result.personQuery === "string" ? result.personQuery.slice(0, 100) : "",
+        keywordQuery: typeof result.keywordQuery === "string" ? result.keywordQuery.slice(0, 120) : "",
+        keywordQueries: Array.isArray(result.keywordQueries)
+          ? [...new Set(result.keywordQueries.filter(item => typeof item === "string").map(item => item.trim()).filter(Boolean).map(item => item.slice(0, 80)))].slice(0, 6)
+          : (typeof result.keywordQuery === "string" && result.keywordQuery.trim() ? [result.keywordQuery.trim().slice(0, 80)] : []),
+        year: /^\d{4}$/.test(String(result.year || "")) ? String(result.year) : "",
+        originalLanguage: /^[a-z]{2}$/i.test(String(result.originalLanguage || "")) ? String(result.originalLanguage).toLowerCase() : "",
+        mediaType: ["movie", "tv"].includes(result.mediaType) ? result.mediaType : "both",
+      });
+    }
+
+    if (action === "rank") {
+      if (!Array.isArray(input.candidates) || input.candidates.length === 0 || input.candidates.length > 60) {
+        return reply({ error: "Provide 1–60 candidates" }, 400);
+      }
+      const candidates = input.candidates.map(item => ({
+        id: Number(item.id),
+        type: item.type === "tv" ? "tv" : "movie",
+        title: String(item.title || "").slice(0, 120),
+        year: String(item.year || "").slice(0, 4),
+        overview: String(item.overview || "").slice(0, 320),
+      })).filter(item => Number.isInteger(item.id) && item.id > 0);
+      const allowed = new Set(candidates.map(item => `${item.type}:${item.id}`));
+      const result = await cachedModel("rank", query, candidates, 3600, () => complete(env,
+        "Rank the supplied real TMDB candidates for relevance to the user's discovery request. Return JSON only: {\"ranked\":[{\"id\":number,\"type\":\"movie\"|\"tv\"}]}. Only use IDs and types present in the candidate list. Do not invent titles, IDs, facts, or candidates. Put the strongest semantic matches first. Prefer relevance to plot, mood, themes, and stated constraints over popularity.",
+        JSON.stringify({ query, candidates }), 2200));
+      const ranked = Array.isArray(result.ranked) ? result.ranked : [];
+      const seen = new Set();
+      const safe = ranked.map(item => ({
+        id: Number(item.id),
+        type: item.type === "tv" ? "tv" : "movie",
+      })).filter(item => {
+        const key = `${item.type}:${item.id}`;
+        if (!allowed.has(key) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return reply({ ranked: safe });
+    }
+    return reply({ error: "Unknown action" }, 400);
+  } catch (error) {
+    return reply({ error: error?.message || "AI provider unavailable" }, 502);
+  }
+}
+
+export default {
+  fetch(request, env) {
+    return handle(request, env);
+  },
+};
