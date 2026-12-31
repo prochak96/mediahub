@@ -74,11 +74,16 @@ jobs:
               attempt=1
               while true; do
                 response_file=$(mktemp)
-                http_code=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
+                if http_code=$(curl --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 \
+                  --output "$response_file" --write-out "%{http_code}" \
                   -X POST "$WORKER_URL/search" \
                   -H "Authorization: Bearer $INDEX_TOKEN" \
                   -H "Content-Type: application/json" \
-                  --data "{\"action\":\"index\",\"type\":\"$type\",\"page\":$page}")
+                  --data "{\"action\":\"index\",\"type\":\"$type\",\"page\":$page}"); then
+                  :
+                else
+                  http_code="000"
+                fi
                 body=$(cat "$response_file")
                 rm -f "$response_file"
                 if [[ "$http_code" =~ ^2 ]]; then
