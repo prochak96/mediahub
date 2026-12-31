@@ -52,6 +52,32 @@ class SettingsActivity : Activity() {
             add(row, 8)
         }
 
+        heading("Search")
+        run {
+            val key = "ai_search"
+            val row = Ui.line(this)
+            row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14))
+            row.background = Ui.states(Ui.shape(this, Ui.SURFACE_2, 12, -1), Ui.shape(this, Ui.SURFACE, 12))
+            row.addView(Ui.text(this, "AI-powered plot and semantic search", 15f), LinearLayout.LayoutParams(0, -2, 1f))
+            val state = Ui.chip(this, "")
+            fun draw() {
+                val enabled = Settings.on(this, key)
+                state.text = if (enabled) "On" else "Off"
+                state.setTextColor(if (enabled) Ui.INK else Ui.DIM)
+                state.background = Ui.shape(this, if (enabled) Ui.ACCENT else Ui.SURFACE_2, 6)
+            }
+            draw()
+            row.addView(state)
+            row.isFocusable = true
+            row.isClickable = true
+            row.setOnClickListener {
+                Settings.set(this, key, if (Settings.on(this, key)) "no" else "yes")
+                draw()
+            }
+            add(row, 8)
+        }
+        add(Ui.text(this, "When off, search uses normal title matching only. When on, the configured Worker adds plot, theme and cast discovery.", 13f, Ui.DIM), 8)
+
         heading("AI search")
         add(Ui.text(this, "Optional Cloudflare Worker URL. The Worker keeps Groq/OpenRouter keys off the device.", 13f, Ui.DIM), 8)
         val aiEndpoint = Ui.field(this, "https://your-worker.workers.dev", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
