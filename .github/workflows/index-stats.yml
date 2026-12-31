@@ -1,6 +1,11 @@
 name: Check MediaHub Vectorize catalogue size
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/index-stats.yml"
   workflow_dispatch:
 
 permissions:
