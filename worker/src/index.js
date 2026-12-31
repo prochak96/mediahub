@@ -88,6 +88,47 @@ async function cachedModel(action, query, candidates, ttlSeconds, work) {
 }
 
 
+// Wikipedia's full-text search covers whole articles, so it finds plot and character
+// clues that TMDB's short overviews and keywords leave out.
+async function wikipediaTitles(query) {
+  const terms = query.replace(/\bbollywood\b/gi, "Hindi").replace(/\bmovies?\b/gi, "film");
+  const url = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2"
+    + "&generator=search&gsrlimit=20&prop=description&gsrsearch=" + encodeURIComponent(terms);
+  try {
+    const response = await fetch(url, {
+      headers: { "User-Agent": "MediaHub/1.0 (https://github.com/prochak96/mediahub)" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return [];
+    const pages = (await response.json()).query?.pages || [];
+    return pages.sort((a, b) => a.index - b.index).flatMap(page => {
+      // e.g. "2007 film by Aamir Khan" or "2019 Indian television series"
+      const found = /^((?:19|20)\d\d)\b.*\b(film|series)\b/i.exec(page.description || "");
+      if (!found) return [];
+      return [{
+        title: page.title.replace(/\s*\([^)]*\b(?:film|series)\)$/i, ""),
+        year: found[1],
+        type: found[2].toLowerCase() === "series" ? "tv" : "movie",
+      }];
+    });
+  } catch {
+    return []; // an extra source; search carries on without it
+  }
+}
+
+// Take turns between the two sources so neither crowds the other out.
+function mergeTitles(first, second, limit) {
+  const merged = new Map();
+  for (let i = 0; i < Math.max(first.length, second.length); i++) {
+    for (const item of [first[i], second[i]]) {
+      if (!item) continue;
+      const key = item.type + ":" + item.title.toLowerCase();
+      if (!merged.has(key)) merged.set(key, item);
+    }
+  }
+  return [...merged.values()].slice(0, limit);
+}
+
 const EMBEDDING_MODEL = "@cf/baai/bge-base-en-v1.5";
 const MULTILINGUAL_EMBEDDING_MODEL = "@cf/baai/bge-m3";
 
@@ -257,9 +298,25 @@ async function handle(request, env) {
       return reply(await semanticSearch(env, query, language, input.limit));
     }
     if (action === "interpret") {
-      const result = await cachedModel("interpret-v3", query, null, 3600, () => complete(env,
+      let result, modelError;
+      try {
+      result = await cachedModel("interpret-v4", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage, suggestedTitles, searchMode. Interpret short, fragmentary searches as natural-language descriptions, not literal title searches. Resolve distinctive character, disability, relationship, event, or plot clues to well-known released works when confident, even if the clue is not a TMDB keyword. For example, the search phrase 'Bollywood movie dyslexic boy' should suggest Taare Zameen Par (2007); 'korean movie about true unsolved murders' should include Memories of Murder (2003). searchMode should be specific for a narrow identifying description, a distinctive plot/character/appearance clue, or a highly constrained request; use broad for general recommendations, genres, moods, eras, or open-ended discovery. suggestedTitles is a list of up to 8 objects with title (string), year (string), and type (movie or tv): real, released works you are confident match the whole request, best first, using their English release title. Use an empty list when unsure. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person; leave out any suggestion you are not sure exists. Treat language and industry requests as hard constraints, not preferences.",
         query, 1500));
+      } catch (error) {
+        modelError = error; // Wikipedia may still name the title
+        result = { searchMode: "specific" };
+      }
+      const fromModel = (Array.isArray(result.suggestedTitles) ? result.suggestedTitles : [])
+        .filter(item => typeof item?.title === "string" && item.title.trim()).slice(0, 8)
+        .map(item => ({
+          title: item.title.trim().slice(0, 120),
+          year: /^\d{4}$/.test(String(item.year || "")) ? String(item.year) : "",
+          type: item.type === "tv" ? "tv" : "movie",
+        }));
+      const fromWikipedia = result.searchMode === "specific" || !fromModel.length
+        ? await wikipediaTitles(query) : [];
+      if (modelError && !fromWikipedia.length) throw modelError;
       return reply({
         titleQuery: typeof result.titleQuery === "string" ? result.titleQuery.slice(0, 120) : "",
         personQuery: typeof result.personQuery === "string" ? result.personQuery.slice(0, 100) : "",
@@ -271,13 +328,7 @@ async function handle(request, env) {
         originalLanguage: /^[a-z]{2}$/i.test(String(result.originalLanguage || "")) ? String(result.originalLanguage).toLowerCase() : "",
         mediaType: ["movie", "tv"].includes(result.mediaType) ? result.mediaType : "both",
         searchMode: result.searchMode === "specific" ? "specific" : "broad",
-      suggestedTitles: (Array.isArray(result.suggestedTitles) ? result.suggestedTitles : [])
-          .filter(item => typeof item?.title === "string" && item.title.trim()).slice(0, 8)
-          .map(item => ({
-            title: item.title.trim().slice(0, 120),
-            year: /^\d{4}$/.test(String(item.year || "")) ? String(item.year) : "",
-            type: item.type === "tv" ? "tv" : "movie",
-          })),
+      suggestedTitles: mergeTitles(fromWikipedia, fromModel, 8),
       });
     }
 
@@ -293,8 +344,8 @@ async function handle(request, env) {
         overview: String(item.overview || "").slice(0, 320),
       })).filter(item => Number.isInteger(item.id) && item.id > 0);
       const allowed = new Set(candidates.map(item => `${item.type}:${item.id}`));
-      const result = await cachedModel("rank", query, candidates, 3600, () => complete(env,
-        "Rank the supplied real TMDB candidates for relevance to the user's discovery request. Return JSON only: {\"ranked\":[{\"id\":number,\"type\":\"movie\"|\"tv\"}]}. Only use IDs and types present in the candidate list. Do not invent titles, IDs, facts, or candidates. Put the strongest semantic matches first. Prefer relevance to plot, mood, themes, and stated constraints over popularity.",
+      const result = await cachedModel("rank-v2", query, candidates, 3600, () => complete(env,
+        "Rank the supplied real TMDB candidates for relevance to the user's discovery request. Return JSON only: {\"ranked\":[{\"id\":number,\"type\":\"movie\"|\"tv\"}]}. Only use IDs and types present in the candidate list. Do not invent titles, IDs, facts, or candidates. Candidate overviews are short and often omit details, so also use what you know about each listed title. Put the strongest semantic matches first. Prefer relevance to plot, mood, themes, and stated constraints over popularity.",
         JSON.stringify({ query, candidates }), 2200));
       const ranked = Array.isArray(result.ranked) ? result.ranked : [];
       const seen = new Set();
