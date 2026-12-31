@@ -180,7 +180,12 @@ class PlayerActivity : Activity(), PlayerActions {
                     val code = e.errorCodeName.uppercase()
                     val networkFailure = code.contains("NETWORK") || code.contains("TIMEOUT") || code.contains("CONNECTION")
                     connectionPanel.visibility = View.VISIBLE
-                    connectionText.text = if (networkFailure) "Connection interrupted. Retrying…" else "Playback error: " + e.errorCodeName
+                    connectionText.text = when {
+                        networkFailure -> if (hasValidatedNetwork()) "Connection interrupted. Retrying…" else "Internet connection lost. Waiting for connection…"
+                        code.contains("DECOD") || code.contains("RENDER") -> "This video format could not be played by this device."
+                        code.contains("BAD_HTTP_STATUS") || code.contains("FILE_NOT_FOUND") -> "This stream is unavailable or has expired. Try another source."
+                        else -> "Playback failed. You can retry or choose another stream."
+                    }
                     retryButton.visibility = View.VISIBLE
                     if (networkFailure && networkRetries < 3) {
                         networkRetries++
@@ -725,7 +730,6 @@ class PlayerActivity : Activity(), PlayerActions {
             appendLine("Audio decoder: $audioDecoder    Output: $audioOutput")
             appendLine("Screen supports: " + screenHdr())
             unsupported(p.currentTracks).takeIf { it.isNotEmpty() }?.let { appendLine("Cannot play: $it") }
-            error?.let { appendLine("ERROR: $it") }
             append("Press Menu or Info to hide this")
         }
     }
