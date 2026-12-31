@@ -10,7 +10,7 @@ function reply(data, status = 200) {
 }
 
 function parseJson(text) {
-  const clean = String(text || "").trim().replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "");
+  const clean = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const start = clean.indexOf("{");
   const end = clean.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("Model did not return JSON");
