@@ -479,8 +479,11 @@ object Api {
         val requireHindi = Regex("(?i)\\bbollywood\\b|\\bhindi(?:-language)?\\s+(?:films?|movies?|cinema)\\b").containsMatchIn(query)
         if (Settings.get(context, "llm_endpoint").isNotBlank()) {
             val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
-            if (requireHindi) return aiResults.orEmpty().filter { it.language == "hi" }
-            aiResults?.takeIf { it.isNotEmpty() }?.let { return it }
+            if (requireHindi) {
+                aiResults.orEmpty().filter { it.language == "hi" }.takeIf { it.isNotEmpty() }?.let { return it }
+            } else {
+                aiResults?.takeIf { it.isNotEmpty() }?.let { return it }
+            }
         }
         // "alien 1979" narrows by year; natural-language queries also search
         // people (cast/crew) and TMDB keywords (plot, subject and themes).
