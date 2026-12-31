@@ -364,7 +364,7 @@ object Api {
             for (i in 0 until concepts.length()) {
                 val concept = concepts.optString(i).trim()
                 if (concept.isNotEmpty() && concept !in keywordQueries) keywordQueries += concept
-                if (keywordQueries.size >= 5) break
+                if (keywordQueries.size >= 6) break
             }
         }
         if (keywordQueries.isEmpty()) {
@@ -388,7 +388,7 @@ object Api {
         val languageParams = if (languageConstraint == "hi") "&with_original_language=hi&with_origin_country=IN"
             else if (languageConstraint != null) "&with_original_language=$languageConstraint" else ""
         runCatching { add(tmdbSearch(context, titleQuery)) }
-        if (personQuery.isNotBlank() && candidates.size < 60) {
+        if (personQuery.isNotBlank() && candidates.size < 80) {
             val people = runCatching {
                 objects(tmdb(context, "/search/person?include_adult=false&query=${encode(personQuery)}", interactive = true)
                     .optJSONArray("results")).take(3)
@@ -399,7 +399,7 @@ object Api {
                 for (type in listOf("movie", "tv")) {
                     runCatching {
                         add(searchTitles(tmdb(context,
-                            "/discover/$type?include_adult=false&with_people=$id&sort_by=popularity.desc",
+                            "/discover/$type?include_adult=false&with_people=$id$languageParams&sort_by=popularity.desc",
                             interactive = true), type))
                     }
                 }
@@ -411,7 +411,7 @@ object Api {
             if (candidates.size >= 80) break
             val keywords = runCatching {
                 objects(tmdb(context, "/search/keyword?query=${encode(concept)}", interactive = true)
-                    .optJSONArray("results")).take(5)
+                    .optJSONArray("results")).take(8)
             }.getOrDefault(emptyList())
             val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
             if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
@@ -446,8 +446,11 @@ object Api {
     }
 
     fun search(context: Context, query: String): List<Title> {
+        val requireHindi = Regex("(?i)\\bbollywood\\b|\\bhindi(?:-language)?\\s+(?:films?|movies?|cinema)\\b").containsMatchIn(query)
         if (Settings.get(context, "llm_endpoint").isNotBlank()) {
-            runCatching { llmSearch(context, query) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+            val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
+            if (requireHindi) return aiResults.orEmpty().filter { it.language == "hi" }
+            aiResults?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         // "alien 1979" narrows by year; natural-language queries also search
         // people (cast/crew) and TMDB keywords (plot, subject and themes).
@@ -464,12 +467,12 @@ object Api {
             val films = of("movie")
             val shows = of("series")
             if (films.isFailure && shows.isFailure) films.getOrThrow()
-            return Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
-                .filter { it.year == year }.ifEmpty { Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name) }
+            val merged = Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
+            return merged.filter { (year == null || it.year == year) && (!requireHindi || it.language == "hi") }
         }
         val semanticHits = smartSearch(context, query)
         val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }
-        return combined.filter { it.year == year }.ifEmpty { combined }
+        return combined.filter { (year == null || it.year == year) && (!requireHindi || it.language == "hi") }.ifEmpty { if (requireHindi) emptyList() else combined }
     }
 
     private fun tmdbSearch(context: Context, name: String): List<Title> {
