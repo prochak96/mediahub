@@ -18,7 +18,7 @@ jobs:
       - name: Check out main
         uses: actions/checkout@v4
 
-      - name: Create Vectorize index and language metadata filter
+      - name: Create multilingual Vectorize index and language metadata filter
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -31,11 +31,11 @@ jobs:
             exit 1
           fi
 
-          if npx --yes wrangler@latest vectorize info mediahub-plots --json >/dev/null 2>&1; then
-            echo "Vectorize index mediahub-plots already exists."
+          if npx --yes wrangler@latest vectorize info mediahub-plots-multilingual --json >/dev/null 2>&1; then
+            echo "Vectorize index mediahub-plots-multilingual already exists."
           else
-            npx --yes wrangler@latest vectorize create mediahub-plots --dimensions=768 --metric=cosine
+            npx --yes wrangler@latest vectorize create mediahub-plots-multilingual --dimensions=1024 --metric=cosine
           fi
 
-          npx --yes wrangler@latest vectorize create-metadata-index mediahub-plots --property-name=language --type=string \
+          npx --yes wrangler@latest vectorize create-metadata-index mediahub-plots-multilingual --property-name=language --type=string \
             || echo "The language metadata index may already exist; verify it before indexing."
