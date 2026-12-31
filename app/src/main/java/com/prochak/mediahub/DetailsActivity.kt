@@ -220,6 +220,21 @@ class DetailsActivity : Activity() {
             }
             card.addView(Ui.text(this, e.overview, 11f, Ui.DIM, lines = 3),
                 LinearLayout.LayoutParams(Ui.dp(this, 224), -2).apply { topMargin = Ui.dp(this@DetailsActivity, 6) })
+            if (Library.isMarkedWatched(this, title, shown, e.number)) {
+                val art = card.getChildAt(0) as? FrameLayout
+                art?.addView(Ui.text(this, "✓", 15f, android.graphics.Color.WHITE, bold = true).apply {
+                    background = Ui.shape(this@DetailsActivity, 0xCC16834A.toInt(), 16)
+                    gravity = android.view.Gravity.CENTER
+                    setPadding(Ui.dp(this@DetailsActivity, 6), Ui.dp(this@DetailsActivity, 4),
+                        Ui.dp(this@DetailsActivity, 6), Ui.dp(this@DetailsActivity, 4))
+                }, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                    topMargin = Ui.dp(this@DetailsActivity, 6); marginEnd = Ui.dp(this@DetailsActivity, 6)
+                })
+            }
+            card.setOnLongClickListener {
+                showWatchActions(this, title, shown, e.number, e.name) { drawEpisodes(list, true) }
+                true
+            }
             if (!e.available) card.alpha = 0.45f
             captions[e.number] = under
             row.addView(card)
