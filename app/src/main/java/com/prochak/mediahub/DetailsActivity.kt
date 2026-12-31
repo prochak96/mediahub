@@ -51,6 +51,7 @@ class DetailsActivity : Activity() {
         val width = if (Ui.wide(this)) Ui.dp(this, 560) else -1
         fun add(view: View, top: Int, w: Int = width) =
             head.addView(view, LinearLayout.LayoutParams(w, -2).apply { topMargin = Ui.dp(this@DetailsActivity, top) })
+        add(Ui.pill(this, "← Back") { finish() }, 0, -2)
         add(Ui.text(this, title.name, if (Ui.wide(this)) 36f else 28f, bold = true, lines = 2), 0)
         facts = Ui.line(this)
         add(facts, 12, -2)
