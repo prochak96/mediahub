@@ -283,6 +283,13 @@ class PlayerActivity : Activity(), PlayerActions {
                     }
                 }
             }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    runOnUiThread {
+                        if (connectionPanel.visibility == View.VISIBLE) retryPlayback()
+                    }
+                }
+            }
             override fun onLost(network: Network) {
                 runOnUiThread {
                     if (!hasValidatedNetwork()) {
