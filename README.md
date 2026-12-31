@@ -27,7 +27,10 @@ A media app for Google TV.
 - More Like This, with See by language, from a details page or the player
 
 Add your keys under **Settings** in the app, one by one or by pasting
-`mediahub.conf`. MediaHub can also be chosen as the external player in other apps.
+`mediahub.conf`. Optional AI-powered natural-language search can be enabled by deploying
+the Cloudflare Worker in `worker/` and setting its URL under **Settings → AI search**.
+The Worker supports OpenRouter free models and Groq, with provider keys kept server-side.
+MediaHub can also be chosen as the external player in other apps.
 
 ## Install
 
