@@ -141,7 +141,8 @@ async function semanticSearch(env, query, language, limit) {
   if (!vectors[0]) throw new Error("Could not embed search query");
   const filter = language ? { language: { $eq: language } } : undefined;
   const response = await env.VECTORIZE.query(vectors[0], {
-    topK: Math.max(1, Math.min(60, Number(limit) || 40)),
+    // Vectorize refuses more than 50 when metadata is returned
+    topK: Math.max(1, Math.min(50, Number(limit) || 40)),
     returnMetadata: "all",
     ...(filter ? { filter } : {}),
   });

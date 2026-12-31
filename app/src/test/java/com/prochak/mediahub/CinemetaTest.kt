@@ -134,6 +134,14 @@ class CinemetaTest {
         assertTrue(found.any { it.id == 501 && !it.tv && it.name == "Loop Harbour" })
     }
 
+    /** Cinemeta gives no language, so asking for one must not empty the results. */
+    @Test fun languageWordsDoNotHideCinemetaResults() {
+        val found = Api.search(app, "korean movies")
+        assertEquals(3, found.size)
+        assertTrue(Api.languageUnchecked("korean movies", found))
+        assertTrue(!Api.languageUnchecked("alien", found))
+    }
+
     @Test fun seasonsAndEpisodesComeFromCinemeta() {
         assertEquals(listOf(1, 0), Api.seasons(app, -5).map { it.number })
         val episodes = Api.episodes(app, -5, 1)

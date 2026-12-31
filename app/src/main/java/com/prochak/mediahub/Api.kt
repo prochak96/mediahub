@@ -385,6 +385,10 @@ object Api {
         }
     }
 
+    /** Whether the search asked for a language that these results couldn't be held to. */
+    fun languageUnchecked(query: String, titles: List<Title>): Boolean =
+        requestedLanguage(query) != null && titles.any { it.id < 0 }
+
     /** LLM interprets intent and reranks real TMDB candidates; it never invents catalogue entries. */
     private fun llmSearch(context: Context, query: String): List<Title>? {
         val endpoint = Settings.get(context, "llm_endpoint").trim().trimEnd('/')
@@ -466,7 +470,7 @@ object Api {
                 .put("action", "semantic")
                 .put("query", query)
                 .put("originalLanguage", languageConstraint ?: "")
-                .put("limit", 60), token)
+                .put("limit", 50), token)
         }.getOrNull()
         objects(semantic?.optJSONArray("results")).forEach { item ->
             val id = item.optInt("id")
@@ -535,7 +539,8 @@ object Api {
             val shows = of("series")
             if (films.isFailure && shows.isFailure) films.getOrThrow()
             val merged = Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
-            return merged.filter { (year == null || it.year == year) && (languageConstraint == null || it.language == languageConstraint) }
+            // Cinemeta doesn't say what language a title is in, so it can't be filtered by one
+            return merged.filter { year == null || it.year == year }
         }
         val semanticHits = smartSearch(context, query)
         val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }

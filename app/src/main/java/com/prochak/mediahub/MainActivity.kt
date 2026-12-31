@@ -244,6 +244,10 @@ class MainActivity : Activity() {
                 Settings.addSearch(this, it.name)
                 Ui.open(this, it)
             }
+            if (Api.languageUnchecked(words, titles)) {
+                results.addView(Ui.space(this, Ui.text(this,
+                    "TMDB can't be reached, so these aren't filtered by language.", 13f, Ui.DIM), top = 12), 0)
+            }
         }
     }
 
