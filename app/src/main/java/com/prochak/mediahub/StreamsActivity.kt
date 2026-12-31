@@ -41,6 +41,9 @@ class StreamsActivity : Activity() {
 
         // what is being played
         val head = Ui.column(this)
+        head.addView(Ui.pill(this, "← Back") { finish() }, LinearLayout.LayoutParams(-2, -2).apply {
+            bottomMargin = Ui.dp(this@StreamsActivity, 14)
+        })
         head.addView(Ui.text(this, title.name, 24f, bold = true, lines = 3))
         val sub = if (season == null) title.year
         else "S%02dE%02d · %s".format(season, episode, intent.getStringExtra("episodeName") ?: "")
