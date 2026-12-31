@@ -112,13 +112,78 @@ object Library {
     }
 }
 
-/** Shared context menu for watched-state actions on any title or episode card. */
+/** Shared, descriptive watched-state menu for title and episode cards. */
 fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: Int = -1, episodeName: String = "", changed: () -> Unit = {}) {
-    val marked = Library.isMarkedWatched(context, title, season, episode)
-    val choices = arrayOf(if (marked) "Mark as unwatched" else "Mark as watched")
-    AlertDialog.Builder(context).setItems(choices) { _, _ ->
-        if (marked) Library.markUnwatched(context, title, season, episode)
-        else Library.markWatched(context, title, season, episode, episodeName)
-        changed()
-    }.show()
+    val isEpisode = title.tv && season >= 0 && episode >= 0
+    val showMarked = title.tv && Library.isMarkedWatched(context, title)
+    val itemMarked = Library.isMarkedWatched(context, title, season, episode)
+    val content = android.widget.LinearLayout(context).apply {
+        orientation = android.widget.LinearLayout.VERTICAL
+        setPadding(dp(context, 20), dp(context, 4), dp(context, 20), dp(context, 4))
+    }
+    val dialog = AlertDialog.Builder(context)
+        .setTitle("Watched status")
+        .setView(content)
+        .setNegativeButton("Cancel", null)
+        .create()
+
+    fun addOption(label: String, description: String? = null, action: () -> Unit) {
+        val row = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(context, 4), dp(context, 13), dp(context, 4), dp(context, 13))
+            val value = android.util.TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(context.resources, value.resourceId, context.theme)
+            setOnClickListener {
+                dialog.dismiss()
+                action()
+                changed()
+            }
+        }
+        row.addView(android.widget.TextView(context).apply {
+            text = label
+            textSize = 16f
+            setTextColor(androidx.core.content.ContextCompat.getColor(context, android.R.color.primary_text_light))
+        })
+        if (description != null) row.addView(android.widget.TextView(context).apply {
+            text = description
+            textSize = 12f
+            setTextColor(androidx.core.content.ContextCompat.getColor(context, android.R.color.secondary_text_light))
+            setPadding(0, dp(context, 3), 0, 0)
+        })
+        content.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
+    }
+
+    if (isEpisode) {
+        if (showMarked) {
+            addOption("Mark whole show as unwatched", "All episodes will become unwatched") {
+                Library.markUnwatched(context, title)
+            }
+        } else {
+            addOption(if (itemMarked) "Mark episode as unwatched" else "Mark episode as watched") {
+                if (itemMarked) Library.markUnwatched(context, title, season, episode)
+                else Library.markWatched(context, title, season, episode, episodeName)
+            }
+            addOption("Mark whole show as watched", "All episodes will be marked as watched") {
+                Library.markWatched(context, title)
+            }
+        }
+    } else if (title.tv) {
+        addOption(if (showMarked) "Mark whole show as unwatched" else "Mark whole show as watched",
+            "All episodes will be ${if (showMarked) "marked as unwatched" else "marked as watched"}") {
+            if (showMarked) Library.markUnwatched(context, title)
+            else Library.markWatched(context, title)
+        }
+    } else {
+        addOption(if (itemMarked) "Mark movie as unwatched" else "Mark movie as watched") {
+            if (itemMarked) Library.markUnwatched(context, title)
+            else Library.markWatched(context, title)
+        }
+    }
+    dialog.show()
 }
+
+private fun dp(context: Context, value: Int): Int =
+    (value * context.resources.displayMetrics.density).toInt()
