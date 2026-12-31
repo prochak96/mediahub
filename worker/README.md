@@ -43,15 +43,18 @@ The Worker can now retrieve films and series by the meaning of their plot summar
 
 ### One-time Cloudflare setup
 
-1. In the Cloudflare dashboard, open **Workers & Pages → Vectorize** and create an index named `mediahub-plots` with **768 dimensions** and **Cosine** distance. The dimension must match the embedding model and cannot be changed later.
-2. Ensure the Worker deployment uses the bindings in `wrangler.toml`: Workers AI binding `AI`, and Vectorize binding `VECTORIZE` pointing to `mediahub-plots`.
-3. Add these Worker secrets (Settings → Variables and Secrets):
-   - `TMDB_API_KEY`: a TMDB API key used only by the private catalogue indexer.
+1. In GitHub repository **Settings → Secrets and variables → Actions**, add `CLOUDFLARE_API_TOKEN` (with Vectorize edit permissions) and `CLOUDFLARE_ACCOUNT_ID`.
+2. Run **Actions → Set up MediaHub semantic index → Run workflow**. This creates `mediahub-plots` with **768 dimensions** and **Cosine** distance, then creates the `language` metadata filter. The dimension is fixed and must match the embedding model.
+3. Ensure the Worker deployment uses the bindings in `wrangler.toml`: Workers AI binding `AI`, and Vectorize binding `VECTORIZE` pointing to `mediahub-plots`.
+4. Add these Worker secrets (Settings → Variables and Secrets):
+   - `TMDB_API_KEY`: a TMDB API key used only by the private catalogue indexer (v3 key or v4 bearer token).
    - `INDEX_TOKEN`: a long random token used only by the protected index endpoint.
    - Keep the existing `APP_TOKEN`, `GROQ_API_KEY`, and optional `OPENROUTER_API_KEY`.
-4. In GitHub repository **Settings → Secrets and variables → Actions**, add:
+5. In GitHub repository **Settings → Secrets and variables → Actions**, add:
    - `MEDIAHUB_WORKER_URL`: the Worker base URL, with no `/search` suffix.
    - `MEDIAHUB_INDEX_TOKEN`: the same value as the Worker `INDEX_TOKEN`.
+
+The metadata filter must be created before the first catalogue indexing run. Cloudflare's metadata-index creation is asynchronous; if the first workflow fails on a filter, wait briefly and rerun it.
 
 ### Populate or refresh the catalogue
 
