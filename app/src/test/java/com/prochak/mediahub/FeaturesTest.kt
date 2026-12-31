@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturesTest {
+    @Test fun detectsOriginalLanguageAcrossTheIsoLanguageSet() {
+        assertEquals("fr", Api.requestedLanguage("French thriller movies"))
+        assertEquals("ja", Api.requestedLanguage("Japanese anime series"))
+        assertEquals("bn", Api.requestedLanguage("Bangla films"))
+        assertEquals("gu", Api.requestedLanguage("Gujarati comedy"))
+        assertEquals("sw", Api.requestedLanguage("Swahili drama"))
+        assertNull(Api.requestedLanguage("The French Connection"))
+    }
+
     @Test fun readsMdblistAndFallsBackToTmdb() {
         val scores = Scores.fromMdblist(
             JSONObject("""{"ratings":[{"source":"imdb","value":8.7},{"source":"tomatoes","value":83},{"source":"tmdb","value":11}]}"""),
