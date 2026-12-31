@@ -19,7 +19,7 @@ This optional Cloudflare Worker adds natural-language interpretation and semanti
 4. Deploy:
    `wrangler deploy`
 
-The deployed URL is shown by Wrangler (normally `https://mediahub-ai-search.<your-subdomain>.workers.dev`). Enter it under **Settings → AI search** in MediaHub.
+The deployed URL is shown by Wrangler (normally `https://mediahub-ai-search.<your-subdomain>.workers.dev`). Enter it under **Settings → AI search** in MediaHub. AI discovery also needs a working TMDB API key configured in the app; without TMDB, the existing Cinemeta search remains available as a fallback.
 
 ## Provider selection and fallback
 
