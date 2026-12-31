@@ -181,7 +181,13 @@ class PlayerActivity : Activity(), PlayerActions {
                         networkFailed = false
                         waitingForNetwork = false
                         connectionPanel.visibility = View.GONE
+                        updateStablePlaybackTimer(p, p.isPlaying)
+                    } else {
+                        updateStablePlaybackTimer(p, false)
                     }
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    updateStablePlaybackTimer(p, isPlaying)
                 }
                 override fun onTracksChanged(tracks: Tracks) {
                     chooseSubtitles(tracks)
@@ -195,6 +201,7 @@ class PlayerActivity : Activity(), PlayerActions {
                             it is java.net.UnknownHostException || it is java.net.SocketException ||
                                 it is java.net.SocketTimeoutException || it is java.net.ConnectException
                         }
+                    updateStablePlaybackTimer(p, false)
                     networkFailed = networkFailure
                     waitingForNetwork = networkFailure && !hasValidatedNetwork()
                     connectionPanel.visibility = View.VISIBLE
@@ -267,6 +274,8 @@ class PlayerActivity : Activity(), PlayerActions {
         super.onStop()
         subtitleJob++
         handler.removeCallbacks(ticker)
+        stablePlaybackReset?.let(handler::removeCallbacks)
+        stablePlaybackReset = null
         unregisterNetworkCallback()
         // left open, it would still be there over a restarted player
         hideCast()
@@ -330,6 +339,26 @@ class PlayerActivity : Activity(), PlayerActions {
             connectionPanel.visibility = View.GONE
             retryButton.visibility = View.VISIBLE
         }
+    }
+
+    /**
+     * Give the automatic retry budget back after 60 seconds of uninterrupted playback.
+     * A brief READY/buffering transition does not reset it; playback must remain active.
+     */
+    private var stablePlaybackReset: Runnable? = null
+
+    private fun updateStablePlaybackTimer(p: ExoPlayer, playing: Boolean) {
+        stablePlaybackReset?.let(handler::removeCallbacks)
+        stablePlaybackReset = null
+        if (!playing || p.playbackState != Player.STATE_READY) return
+        val reset = Runnable {
+            if (player === p && p.isPlaying && p.playbackState == Player.STATE_READY) {
+                networkRetries = 0
+            }
+            stablePlaybackReset = null
+        }
+        stablePlaybackReset = reset
+        handler.postDelayed(reset, 60_000L)
     }
 
     private fun retryPlayback() {
