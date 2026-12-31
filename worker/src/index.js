@@ -263,7 +263,13 @@ async function handle(request, env) {
     }
     return reply({ error: "Unknown action" }, 400);
   } catch (error) {
-    return reply({ error: error?.message || "AI provider unavailable" }, 502);
+    const message = String(error?.message || "AI provider unavailable");
+    const neuronLimit = /3036|daily free allocation|10,000 neurons|neuron limit/i.test(message);
+    return reply({
+      error: message,
+      code: neuronLimit ? "AI_NEURON_LIMIT" : "UPSTREAM_ERROR",
+      ...(neuronLimit ? { retryAfter: "00:00 UTC (daily Workers AI reset)" } : {}),
+    }, neuronLimit ? 429 : 502);
   }
 }
 
