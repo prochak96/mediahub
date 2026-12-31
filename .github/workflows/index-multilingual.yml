@@ -1,12 +1,13 @@
 name: Populate multilingual MediaHub catalogue
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/index-multilingual.yml"
+  schedule:
+    - cron: "10 0 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: mediahub-multilingual-index
+  cancel-in-progress: false
 
 permissions:
   contents: read
