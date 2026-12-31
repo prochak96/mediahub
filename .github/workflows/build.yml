@@ -20,6 +20,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
+      - name: Check AI Worker syntax
+        run: node --check worker/src/index.js
       - run: gradle testDebugUnitTest assembleDebug --stacktrace
       # pictures of each screen, for checking the layout: kept on their own branch
       - name: Publish screenshots
