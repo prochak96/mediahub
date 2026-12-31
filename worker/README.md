@@ -63,3 +63,5 @@ Run **Actions → Index MediaHub plot catalogue → Run workflow**. The default 
 This is a popularity-ordered starter catalogue, not every title ever listed by TMDB. Search still combines semantic results with direct title, people and keyword discovery. Re-run the workflow periodically to refresh popular titles. If the index is empty, semantic retrieval returns no matches and normal TMDB search continues to work.
 
 The indexer is protected by `INDEX_TOKEN`, separate from the app's `APP_TOKEN`. Never put either token or the TMDB key in the app, Lua file, or a public repository.
+
+The updated MPV Lua script uses the same semantic search endpoint as Android. Set `llm_endpoint` (Worker base URL, without `/search`) and `llm_access_token` (the existing `APP_TOKEN`) in `script-opts/mediahub.conf`; do not put `INDEX_TOKEN` or `TMDB_API_KEY` there.
