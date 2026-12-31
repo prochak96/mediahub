@@ -163,6 +163,9 @@ object Ui {
     fun page(activity: Activity, heading: String, subheading: String = ""): LinearLayout {
         val root = column(activity)
         root.setPadding(side(activity), dp(activity, 28), side(activity), dp(activity, 28))
+        root.addView(pill(activity, "← Back") { activity.finish() }.apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(activity, 14) }
+        })
         root.addView(text(activity, heading, 28f, bold = true))
         if (subheading.isNotEmpty()) root.addView(space(activity, text(activity, subheading, 14f, DIM), top = 6))
         activity.setContentView(ScrollView(activity).apply {
