@@ -559,13 +559,13 @@ object Api {
 
     fun search(context: Context, query: String): List<Title> {
         val languageConstraint = requestedLanguage(query)
-        if (Settings.get(context, "llm_endpoint").isNotBlank()) {
+        if (Settings.on(context, "ai_search") && Settings.get(context, "llm_endpoint").isNotBlank()) {
             val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
             aiResults?.filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
                 ?.takeIf { it.isNotEmpty() }?.let { return it }
         }
-        // "alien 1979" narrows by year; natural-language queries also search
-        // people (cast/crew) and TMDB keywords (plot, subject and themes).
+        // AI search disabled: preserve the classic title-only search path.
+        // Do not add semantic, people, or keyword discovery in this mode.
         val m = Regex("^(.*?)\\s+\\(?((19|20)\\d\\d)\\)?$").find(query)
         val name = m?.groupValues?.get(1) ?: query
         val year = m?.groupValues?.get(2)
@@ -584,8 +584,9 @@ object Api {
             return merged.filter { (year == null || it.year == year) &&
                 (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
         }
-        val semanticHits = smartSearch(context, query, languageConstraint)
-        val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }
+        val combined = if (Settings.on(context, "ai_search")) {
+            (titleHits + smartSearch(context, query, languageConstraint)).distinctBy { it.tv to it.id }
+        } else titleHits
         return combined.filter { (year == null || it.year == year) && (languageConstraint == null || it.language == languageConstraint) }
     }
 
