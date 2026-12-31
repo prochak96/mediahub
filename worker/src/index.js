@@ -90,7 +90,8 @@ async function cachedModel(action, query, candidates, ttlSeconds, work) {
 async function handle(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return reply({ error: "POST required" }, 405);
-  if (env.APP_TOKEN && request.headers.get("Authorization") !== `Bearer ${env.APP_TOKEN}`) {
+  if (!env.APP_TOKEN) return reply({ error: "Worker APP_TOKEN is not configured" }, 503);
+  if (request.headers.get("Authorization") !== `Bearer ${env.APP_TOKEN}`) {
     return reply({ error: "Unauthorized" }, 401);
   }
   const length = Number(request.headers.get("Content-Length") || 0);
