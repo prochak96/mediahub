@@ -378,6 +378,7 @@ object Api {
         val languageConstraint = if (Regex("(?i)\\bbollywood\\b|\\bhindi(?:-language)?\\s+(?:films?|movies?|cinema)\\b").containsMatchIn(query)) "hi"
             else requestedLanguage
         val candidates = linkedMapOf<String, Title>()
+        val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
             for (item in items) {
                 if (languageConstraint != null && item.language != languageConstraint) continue
@@ -436,7 +437,7 @@ object Api {
             val id = item.optInt("id")
             val type = item.optString("type")
             if (id > 0 && (type == "movie" || type == "tv")) {
-                add(listOf(Title(
+                val semanticTitle = Title(
                     id = id,
                     tv = type == "tv",
                     name = item.optString("title"),
@@ -446,10 +447,13 @@ object Api {
                     language = item.optString("language").ifEmpty { "en" },
                     backdrop = item.optString("backdropPath").ifEmpty { null },
                     overview = item.optString("overview"),
-                )))
+                )
+                semanticCandidates["${semanticTitle.tv}:${semanticTitle.id}"] = semanticTitle
             }
         }
-        val pool = candidates.values.filter { year.isBlank() || it.year == year }
+        val pool = (semanticCandidates.values + candidates.values)
+            .distinctBy { it.tv to it.id }
+            .filter { year.isBlank() || it.year == year }
         if (pool.isEmpty()) return null
         val rows = JSONArray()
         pool.take(60).forEach { t ->
