@@ -97,7 +97,7 @@ async function embedTexts(env, texts) {
   return response.data;
 }
 
-async function indexCatalogPage(env, type, page) {
+async function indexCatalogPage(env, type, page, forceRefresh = false) {
   if (!env.TMDB_API_KEY) throw new Error("Configure TMDB_API_KEY as a Worker secret");
   if (!env.AI || !env.VECTORIZE) throw new Error("Configure Workers AI and Vectorize bindings");
   const isV3Key = /^[a-f0-9]{32}$/i.test(env.TMDB_API_KEY);
@@ -110,13 +110,22 @@ async function indexCatalogPage(env, type, page) {
   const rows = (payload.results || []).filter(item => item && item.id && item.overview
     && (item.title || item.name));
   if (!rows.length) return { indexed: 0, page, totalPages: payload.total_pages || 0 };
-  const texts = rows.map(item => {
+  const ids = rows.map(item => type + "-" + item.id);
+  // Re-running an indexing range should not spend Workers AI neurons embedding
+  // vectors that are already present. Use forceRefresh=true only for a deliberate rebuild.
+  const existing = forceRefresh ? [] : await env.VECTORIZE.getByIds(ids);
+  const existingIds = new Set((existing || []).map(item => item.id));
+  const missingRows = rows.filter(item => !existingIds.has(type + "-" + item.id));
+  if (!missingRows.length) {
+    return { indexed: 0, skipped: rows.length, page, totalPages: payload.total_pages || 0, type };
+  }
+  const texts = missingRows.map(item => {
     const title = item.title || item.name || "";
     const year = (item.release_date || item.first_air_date || "").slice(0, 4);
     return title + ". " + year + ". " + (item.overview || "");
   });
   const vectors = await embedTexts(env, texts);
-  const records = rows.map((item, i) => ({
+  const records = missingRows.map((item, i) => ({
     id: type + "-" + item.id,
     values: vectors[i],
     metadata: {
@@ -132,7 +141,7 @@ async function indexCatalogPage(env, type, page) {
     },
   })).filter(record => Array.isArray(record.values) && record.values.length === 768);
   if (records.length) await env.VECTORIZE.upsert(records);
-  return { indexed: records.length, page, totalPages: payload.total_pages || 0, type };
+  return { indexed: records.length, skipped: rows.length - records.length, page, totalPages: payload.total_pages || 0, type };
 }
 
 async function semanticSearch(env, query, language, limit) {
@@ -172,7 +181,7 @@ async function handle(request, env) {
   let input;
   try { input = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
   const action = input.action;
-  const adminAction = action === "index";
+  const adminAction = action === "index" || action === "stats";
   const requiredToken = adminAction ? env.INDEX_TOKEN : env.APP_TOKEN;
   if (!requiredToken) return reply({ error: adminAction ? "Worker INDEX_TOKEN is not configured" : "Worker APP_TOKEN is not configured" }, 503);
   if (request.headers.get("Authorization") !== "Bearer " + requiredToken) return reply({ error: "Unauthorized" }, 401);
@@ -180,11 +189,21 @@ async function handle(request, env) {
   if (!adminAction && !query) return reply({ error: "A search query is required" }, 400);
 
   try {
+    if (action === "stats") {
+      if (!env.VECTORIZE) return reply({ error: "Vectorize binding is not configured" }, 503);
+      const stats = await env.VECTORIZE.describe();
+      return reply({
+        index: "mediahub-plots",
+        vectorCount: Number(stats.vectorCount || 0),
+        dimensions: Number(stats.dimensions || 0),
+        processedUpToDatetime: stats.processedUpToDatetime || null,
+      });
+    }
     if (action === "index") {
       const type = input.type === "tv" ? "tv" : input.type === "movie" ? "movie" : "";
       const page = Math.max(1, Math.min(500, Math.floor(Number(input.page) || 1)));
       if (!type) return reply({ error: "type must be movie or tv" }, 400);
-      return reply(await indexCatalogPage(env, type, page));
+      return reply(await indexCatalogPage(env, type, page, input.forceRefresh === true));
     }
     if (action === "semantic") {
       const language = /^[a-z]{2}$/i.test(String(input.originalLanguage || ""))
