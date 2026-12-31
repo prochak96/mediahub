@@ -185,7 +185,11 @@ class PlayerActivity : Activity(), PlayerActions {
                 override fun onPlayerError(e: PlaybackException) {
                     error = e.errorCodeName
                     val code = e.errorCodeName.uppercase()
-                    val networkFailure = code.contains("NETWORK") || code.contains("TIMEOUT") || code.contains("CONNECTION")
+                    val networkFailure = code.contains("NETWORK") || code.contains("TIMEOUT") || code.contains("CONNECTION") ||
+                        generateSequence(e as Throwable?) { it.cause }.any {
+                            it is java.net.UnknownHostException || it is java.net.SocketException ||
+                                it is java.net.SocketTimeoutException || it is java.net.ConnectException
+                        }
                     connectionPanel.visibility = View.VISIBLE
                     connectionText.text = when {
                         networkFailure -> if (hasValidatedNetwork()) "Connection interrupted. Retrying…" else "Internet connection lost. Waiting for connection…"
