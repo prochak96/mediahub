@@ -418,7 +418,7 @@ object Api {
         val mediaType = plan.optString("mediaType").takeIf { it == "movie" || it == "tv" }
         val suggested = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
             .filter { (mediaType == null || (if (it.tv) "tv" else "movie") == mediaType) &&
-                (languageConstraint == null || (it.id >= 0 && it.language == languageConstraint)) }
+                (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
         val candidates = linkedMapOf<String, Title>()
         val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
@@ -578,7 +578,7 @@ object Api {
             val merged = Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
             // Cinemeta doesn't say what language a title is in, so it can't be filtered by one
             return merged.filter { (year == null || it.year == year) &&
-                (languageConstraint == null || (it.id >= 0 && it.language == languageConstraint)) }
+                (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
         }
         val semanticHits = smartSearch(context, query, languageConstraint)
         val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }
