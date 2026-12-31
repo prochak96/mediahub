@@ -178,7 +178,6 @@ class PlayerActivity : Activity(), PlayerActions {
             p.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) {
-                        networkRetries = 0
                         networkFailed = false
                         waitingForNetwork = false
                         connectionPanel.visibility = View.GONE
