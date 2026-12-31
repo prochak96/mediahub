@@ -89,17 +89,23 @@ async function cachedModel(action, query, candidates, ttlSeconds, work) {
 
 
 const EMBEDDING_MODEL = "@cf/baai/bge-base-en-v1.5";
+const MULTILINGUAL_EMBEDDING_MODEL = "@cf/baai/bge-m3";
 
-async function embedTexts(env, texts) {
+async function embedTexts(env, texts, model = EMBEDDING_MODEL) {
   if (!env.AI) throw new Error("Workers AI binding is not configured");
-  const response = await env.AI.run(EMBEDDING_MODEL, { text: texts });
+  const response = await env.AI.run(model, { text: texts });
   if (!Array.isArray(response?.data)) throw new Error("Embedding model returned no vectors");
   return response.data;
 }
 
-async function indexCatalogPage(env, type, page, forceRefresh = false) {
+async function indexCatalogPage(env, type, page, forceRefresh = false, multilingual = false) {
   if (!env.TMDB_API_KEY) throw new Error("Configure TMDB_API_KEY as a Worker secret");
-  if (!env.AI || !env.VECTORIZE) throw new Error("Configure Workers AI and Vectorize bindings");
+  const vectorize = multilingual ? env.VECTORIZE_MULTI : env.VECTORIZE;
+  const model = multilingual ? MULTILINGUAL_EMBEDDING_MODEL : EMBEDDING_MODEL;
+  const dimensions = multilingual ? 1024 : 768;
+  if (!env.AI || !vectorize) throw new Error(multilingual
+    ? "Configure Workers AI and VECTORIZE_MULTI bindings"
+    : "Configure Workers AI and VECTORIZE bindings");
   const isV3Key = /^[a-f0-9]{32}$/i.test(env.TMDB_API_KEY);
   const url = "https://api.themoviedb.org/3/discover/" + type
     + "?include_adult=false&include_video=false&sort_by=popularity.desc&page=" + page
@@ -113,7 +119,7 @@ async function indexCatalogPage(env, type, page, forceRefresh = false) {
   const ids = rows.map(item => type + "-" + item.id);
   // Re-running an indexing range should not spend Workers AI neurons embedding
   // vectors that are already present. Use forceRefresh=true only for a deliberate rebuild.
-  const existing = forceRefresh ? [] : await env.VECTORIZE.getByIds(ids);
+  const existing = forceRefresh ? [] : await vectorize.getByIds(ids);
   const existingIds = new Set((existing || []).map(item => item.id));
   const missingRows = rows.filter(item => !existingIds.has(type + "-" + item.id));
   if (!missingRows.length) {
@@ -124,7 +130,7 @@ async function indexCatalogPage(env, type, page, forceRefresh = false) {
     const year = (item.release_date || item.first_air_date || "").slice(0, 4);
     return title + ". " + year + ". " + (item.overview || "");
   });
-  const vectors = await embedTexts(env, texts);
+  const vectors = await embedTexts(env, texts, model);
   const records = missingRows.map((item, i) => ({
     id: type + "-" + item.id,
     values: vectors[i],
@@ -145,17 +151,30 @@ async function indexCatalogPage(env, type, page, forceRefresh = false) {
 }
 
 async function semanticSearch(env, query, language, limit) {
-  if (!env.AI || !env.VECTORIZE) return { results: [], indexReady: false };
-  const vectors = await embedTexts(env, [query]);
-  if (!vectors[0]) throw new Error("Could not embed search query");
+  if (!env.AI || (!env.VECTORIZE && !env.VECTORIZE_MULTI)) return { results: [], indexReady: false };
   const filter = language ? { language: { $eq: language } } : undefined;
-  const response = await env.VECTORIZE.query(vectors[0], {
-    // Vectorize refuses more than 50 when metadata is returned
-    topK: Math.max(1, Math.min(50, Number(limit) || 40)),
-    returnMetadata: "all",
-    ...(filter ? { filter } : {}),
-  });
-  const results = (response.matches || []).map(match => {
+  const topK = Math.max(1, Math.min(50, Number(limit) || 40));
+  async function queryIndex(index, model) {
+    const vectors = await embedTexts(env, [query], model);
+    if (!vectors[0]) throw new Error("Could not embed search query");
+    return index.query(vectors[0], {
+      topK,
+      returnMetadata: "all",
+      ...(filter ? { filter } : {}),
+    });
+  }
+  // Prefer multilingual retrieval when its index is provisioned and populated.
+  // During migration, fall back to the original English index if it has no hits.
+  let response;
+  let usedMultilingual = false;
+  if (env.VECTORIZE_MULTI) {
+    response = await queryIndex(env.VECTORIZE_MULTI, MULTILINGUAL_EMBEDDING_MODEL);
+    usedMultilingual = (response.matches || []).length > 0;
+  }
+  if (!usedMultilingual && env.VECTORIZE) {
+    response = await queryIndex(env.VECTORIZE, EMBEDDING_MODEL);
+  }
+  const results = (response?.matches || []).map(match => {
     const m = match.metadata || {};
     return {
       id: Number(m.tmdbId),
@@ -170,7 +189,7 @@ async function semanticSearch(env, query, language, limit) {
       score: Number(match.score || 0),
     };
   }).filter(item => Number.isInteger(item.id) && item.id > 0 && item.title);
-  return { results, indexReady: true };
+  return { results, indexReady: true, multilingual: usedMultilingual };
 }
 
 async function handle(request, env) {
@@ -198,11 +217,12 @@ async function handle(request, env) {
         metric: stats.metric || null,
       });
     }
-    if (action === "index") {
+    if (action === "index" || action === "index-multilingual") {
       const type = input.type === "tv" ? "tv" : input.type === "movie" ? "movie" : "";
       const page = Math.max(1, Math.min(500, Math.floor(Number(input.page) || 1)));
       if (!type) return reply({ error: "type must be movie or tv" }, 400);
-      return reply(await indexCatalogPage(env, type, page, input.forceRefresh === true));
+      return reply(await indexCatalogPage(env, type, page, input.forceRefresh === true,
+        action === "index-multilingual"));
     }
     if (action === "semantic") {
       const language = /^[a-z]{2}$/i.test(String(input.originalLanguage || ""))
