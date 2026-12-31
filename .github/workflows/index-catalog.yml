@@ -17,6 +17,14 @@ on:
         required: true
         default: "1"
         type: string
+      index_target:
+        description: "Embedding index to populate"
+        required: true
+        default: "existing"
+        type: choice
+        options:
+          - existing
+          - multilingual
       end_page:
         description: "Last page to process (1–500)"
         required: true
@@ -53,6 +61,7 @@ jobs:
           WORKER_URL: ${{ secrets.MEDIAHUB_WORKER_URL }}
           INDEX_TOKEN: ${{ secrets.MEDIAHUB_INDEX_TOKEN }}
           TYPE: ${{ inputs.type }}
+          INDEX_TARGET: ${{ inputs.index_target }}
           START_PAGE: ${{ inputs.start_page }}
           END_PAGE: ${{ inputs.end_page }}
         shell: bash
@@ -79,7 +88,7 @@ jobs:
                   -X POST "$WORKER_URL/search" \
                   -H "Authorization: Bearer $INDEX_TOKEN" \
                   -H "Content-Type: application/json" \
-                  --data "{\"action\":\"index\",\"type\":\"$type\",\"page\":$page}"); then
+                  --data "{\"action\":\"index$([[ "$INDEX_TARGET" == "multilingual" ]] && echo "-multilingual")\",\"type\":\"$type\",\"page\":$page}"); then
                   :
                 else
                   http_code="000"
