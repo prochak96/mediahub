@@ -359,7 +359,17 @@ object Api {
             .put("action", "interpret").put("query", query), token)
         val titleQuery = plan.optString("titleQuery").ifBlank { query }
         val personQuery = plan.optString("personQuery")
-        val keywordQuery = plan.optString("keywordQuery")
+        val keywordQueries = mutableListOf<String>()
+        plan.optJSONArray("keywordQueries")?.let { concepts ->
+            for (i in 0 until concepts.length()) {
+                val concept = concepts.optString(i).trim()
+                if (concept.isNotEmpty() && concept !in keywordQueries) keywordQueries += concept
+                if (keywordQueries.size >= 5) break
+            }
+        }
+        if (keywordQueries.isEmpty()) {
+            plan.optString("keywordQuery").trim().takeIf { it.isNotEmpty() }?.let(keywordQueries::add)
+        }
         val year = plan.optString("year")
         val candidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
@@ -386,13 +396,17 @@ object Api {
                 }
             }
         }
-        if (keywordQuery.isNotBlank() && candidates.size < 60) {
+        // Search each concept separately: TMDB keyword search is literal and a
+        // compound natural-language phrase often has no matching keyword entry.
+        for (concept in keywordQueries) {
+            if (candidates.size >= 60) break
             val keywords = runCatching {
-                objects(tmdb(context, "/search/keyword?query=${encode(keywordQuery)}", interactive = true)
-                    .optJSONArray("results")).take(6)
+                objects(tmdb(context, "/search/keyword?query=${encode(concept)}", interactive = true)
+                    .optJSONArray("results")).take(5)
             }.getOrDefault(emptyList())
             val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
             if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
+                if (candidates.size >= 60) break
                 runCatching {
                     add(searchTitles(tmdb(context,
                         "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}&sort_by=popularity.desc",
