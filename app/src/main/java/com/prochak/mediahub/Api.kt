@@ -371,13 +371,22 @@ object Api {
             plan.optString("keywordQuery").trim().takeIf { it.isNotEmpty() }?.let(keywordQueries::add)
         }
         val year = plan.optString("year")
+        // "Bollywood" is a hard Hindi-language/Indian-origin constraint. Do not
+        // let a broad title/person search or the ranker reintroduce other industries.
+        val requestedLanguage = plan.optString("originalLanguage").lowercase()
+            .takeIf { Regex("^[a-z]{2}$").matches(it) }
+        val languageConstraint = if (Regex("(?i)\\bbollywood\\b|\\bhindi(?:-language)?\\s+(?:films?|movies?|cinema)\\b").containsMatchIn(query)) "hi"
+            else requestedLanguage
         val candidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
             for (item in items) {
+                if (languageConstraint != null && item.language != languageConstraint) continue
                 candidates["${item.tv}:${item.id}"] = item
-                if (candidates.size >= 60) break
+                if (candidates.size >= 80) break
             }
         }
+        val languageParams = if (languageConstraint == "hi") "&with_original_language=hi&with_origin_country=IN"
+            else if (languageConstraint != null) "&with_original_language=$languageConstraint" else ""
         runCatching { add(tmdbSearch(context, titleQuery)) }
         if (personQuery.isNotBlank() && candidates.size < 60) {
             val people = runCatching {
@@ -399,22 +408,22 @@ object Api {
         // Search each concept separately: TMDB keyword search is literal and a
         // compound natural-language phrase often has no matching keyword entry.
         for (concept in keywordQueries) {
-            if (candidates.size >= 60) break
+            if (candidates.size >= 80) break
             val keywords = runCatching {
                 objects(tmdb(context, "/search/keyword?query=${encode(concept)}", interactive = true)
                     .optJSONArray("results")).take(5)
             }.getOrDefault(emptyList())
             val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
             if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
-                if (candidates.size >= 60) break
+                if (candidates.size >= 80) break
                 runCatching {
                     add(searchTitles(tmdb(context,
-                        "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}&sort_by=popularity.desc",
+                        "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}$languageParams&sort_by=popularity.desc",
                         interactive = true), type))
                 }
             }
         }
-        val pool = candidates.values.filter { year.isBlank() || it.year == year }.ifEmpty { candidates.values.toList() }
+        val pool = candidates.values.filter { year.isBlank() || it.year == year }
         if (pool.isEmpty()) return null
         val rows = JSONArray()
         pool.take(60).forEach { t ->
