@@ -1,4 +1,5 @@
 name: Deploy MediaHub Worker
+# Deployment runs against the configured main-branch Worker service.
 
 on:
   push:
