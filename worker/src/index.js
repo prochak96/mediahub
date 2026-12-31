@@ -113,7 +113,7 @@ async function handle(request, env) {
         personQuery: typeof result.personQuery === "string" ? result.personQuery.slice(0, 100) : "",
         keywordQuery: typeof result.keywordQuery === "string" ? result.keywordQuery.slice(0, 120) : "",
         keywordQueries: Array.isArray(result.keywordQueries)
-          ? [...new Set(result.keywordQueries.filter(item => typeof item === "string").map(item => item.trim()).filter(Boolean).map(item => item.slice(0, 80)))].slice(0, 5)
+          ? [...new Set(result.keywordQueries.filter(item => typeof item === "string").map(item => item.trim()).filter(Boolean).map(item => item.slice(0, 80)))].slice(0, 6)
           : (typeof result.keywordQuery === "string" && result.keywordQuery.trim() ? [result.keywordQuery.trim().slice(0, 80)] : []),
         year: /^\d{4}$/.test(String(result.year || "")) ? String(result.year) : "",
         originalLanguage: /^[a-z]{2}$/i.test(String(result.originalLanguage || "")) ? String(result.originalLanguage).toLowerCase() : "",
