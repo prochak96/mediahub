@@ -50,6 +50,10 @@ class PlayerActivity : Activity(), PlayerActions {
     private var audioOutput = "-"
     private var error: String? = null
     private var networkRetries = 0
+    /** True only when the last player error was caused by a network failure. */
+    private var networkFailed = false
+    /** Set only after a real loss, so unrelated network callbacks cannot restart playback. */
+    private var waitingForNetwork = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var connectionPanel: LinearLayout
     private lateinit var connectionText: TextView
@@ -175,6 +179,8 @@ class PlayerActivity : Activity(), PlayerActions {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) {
                         networkRetries = 0
+                        networkFailed = false
+                        waitingForNetwork = false
                         connectionPanel.visibility = View.GONE
                     }
                 }
@@ -190,22 +196,27 @@ class PlayerActivity : Activity(), PlayerActions {
                             it is java.net.UnknownHostException || it is java.net.SocketException ||
                                 it is java.net.SocketTimeoutException || it is java.net.ConnectException
                         }
+                    networkFailed = networkFailure
+                    waitingForNetwork = networkFailure && !hasValidatedNetwork()
                     connectionPanel.visibility = View.VISIBLE
+                    retryButton.visibility = View.VISIBLE
                     connectionText.text = when {
-                        networkFailure -> if (hasValidatedNetwork()) "Connection interrupted. Retrying…" else "Internet connection lost. Waiting for connection…"
+                        waitingForNetwork -> "Internet connection lost. Waiting for connection…"
+                        networkFailure && networkRetries < 3 -> "Connection interrupted. Retrying…"
+                        networkFailure -> "Couldn't reconnect after several attempts."
                         code.contains("DECOD") || code.contains("RENDER") -> "This video format could not be played by this device."
                         code.contains("BAD_HTTP_STATUS") || code.contains("FILE_NOT_FOUND") -> "This stream is unavailable or has expired. Try another source."
                         else -> "Playback failed. You can retry or choose another stream."
                     }
-                    retryButton.visibility = View.VISIBLE
-                    if (networkFailure && networkRetries < 3) {
+                    if (networkFailure && !waitingForNetwork && networkRetries < 3) {
                         networkRetries++
                         retryButton.visibility = View.GONE
                         handler.postDelayed({
-                            if (player === p) { p.prepare(); p.playWhenReady = true }
+                            if (player === p && p.playbackState == Player.STATE_IDLE) {
+                                p.prepare()
+                                p.playWhenReady = true
+                            }
                         }, 1500L * networkRetries)
-                    } else if (networkFailure) {
-                        connectionText.text = "Couldn't reconnect after several attempts."
                     }
                     refresh()
                 }
@@ -278,30 +289,13 @@ class PlayerActivity : Activity(), PlayerActions {
         if (Build.VERSION.SDK_INT < 24 || networkCallback != null) return
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                runOnUiThread {
-                    if (connectionPanel.visibility == View.VISIBLE && hasValidatedNetwork()) {
-                        networkRetries = 0
-                        connectionText.text = "Internet restored. Reconnecting…"
-                        retryPlayback()
-                    }
-                }
-            }
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    runOnUiThread {
-                        if (connectionPanel.visibility == View.VISIBLE) retryPlayback()
-                    }
+                    runOnUiThread { networkRestored() }
                 }
             }
             override fun onLost(network: Network) {
-                runOnUiThread {
-                    if (!hasValidatedNetwork()) {
-                        connectionPanel.visibility = View.VISIBLE
-                        connectionText.text = "Internet connection lost. Waiting for connection…"
-                        retryButton.visibility = View.GONE
-                    }
-                }
+                runOnUiThread { networkLost() }
             }
         }
         networkCallback = callback
@@ -315,8 +309,33 @@ class PlayerActivity : Activity(), PlayerActions {
         networkCallback = null
     }
 
+    private fun networkLost() {
+        val p = player ?: return
+        // Do not replace a decoder, HTTP-status, or other non-network error message.
+        if (hasValidatedNetwork() || (p.playerError != null && !networkFailed)) return
+        waitingForNetwork = true
+        connectionText.text = "Internet connection lost. Waiting for connection…"
+        connectionPanel.visibility = View.VISIBLE
+        retryButton.visibility = View.VISIBLE
+    }
+
+    /** Only a return after a recorded loss may trigger this automatic reconnect. */
+    private fun networkRestored() {
+        val p = player ?: return
+        if (!waitingForNetwork) return
+        waitingForNetwork = false
+        // Buffered playback may have continued throughout the outage.
+        if (p.playbackState == Player.STATE_IDLE) {
+            retryPlayback()
+        } else {
+            connectionPanel.visibility = View.GONE
+            retryButton.visibility = View.VISIBLE
+        }
+    }
+
     private fun retryPlayback() {
         val p = player ?: return
+        waitingForNetwork = false
         retryButton.visibility = View.GONE
         connectionText.text = "Reconnecting to stream…"
         connectionPanel.visibility = View.VISIBLE
