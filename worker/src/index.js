@@ -87,23 +87,108 @@ async function cachedModel(action, query, candidates, ttlSeconds, work) {
   return result;
 }
 
+
+const EMBEDDING_MODEL = "@cf/baai/bge-base-en-v1.5";
+
+async function embedTexts(env, texts) {
+  if (!env.AI) throw new Error("Workers AI binding is not configured");
+  const response = await env.AI.run(EMBEDDING_MODEL, { text: texts });
+  if (!Array.isArray(response?.data)) throw new Error("Embedding model returned no vectors");
+  return response.data;
+}
+
+async function indexCatalogPage(env, type, page) {
+  if (!env.TMDB_API_KEY) throw new Error("Configure TMDB_API_KEY as a Worker secret");
+  if (!env.AI || !env.VECTORIZE) throw new Error("Configure Workers AI and Vectorize bindings");
+  const url = "https://api.themoviedb.org/3/discover/" + type
+    + "?include_adult=false&include_video=false&sort_by=popularity.desc&page=" + page
+    + "&api_key=" + encodeURIComponent(env.TMDB_API_KEY);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("TMDB catalogue request failed: HTTP " + response.status);
+  const payload = await response.json();
+  const rows = (payload.results || []).filter(item => item && item.id && item.overview
+    && (item.title || item.name));
+  if (!rows.length) return { indexed: 0, page, totalPages: payload.total_pages || 0 };
+  const texts = rows.map(item => {
+    const title = item.title || item.name || "";
+    const year = (item.release_date || item.first_air_date || "").slice(0, 4);
+    return title + ". " + year + ". " + (item.overview || "");
+  });
+  const vectors = await embedTexts(env, texts);
+  const records = rows.map((item, i) => ({
+    id: type + "-" + item.id,
+    values: vectors[i],
+    metadata: {
+      type,
+      tmdbId: item.id,
+      title: String(item.title || item.name || "").slice(0, 180),
+      year: (item.release_date || item.first_air_date || "").slice(0, 4),
+      language: String(item.original_language || "en").slice(0, 8),
+      overview: String(item.overview || "").slice(0, 900),
+      posterPath: String(item.poster_path || ""),
+      backdropPath: String(item.backdrop_path || ""),
+      rating: Number(item.vote_average || 0),
+    },
+  })).filter(record => Array.isArray(record.values) && record.values.length === 768);
+  if (records.length) await env.VECTORIZE.upsert(records);
+  return { indexed: records.length, page, totalPages: payload.total_pages || 0, type };
+}
+
+async function semanticSearch(env, query, language, limit) {
+  if (!env.AI || !env.VECTORIZE) return { results: [], indexReady: false };
+  const vectors = await embedTexts(env, [query]);
+  if (!vectors[0]) throw new Error("Could not embed search query");
+  const filter = language ? { language: { $eq: language } } : undefined;
+  const response = await env.VECTORIZE.query(vectors[0], {
+    topK: Math.max(1, Math.min(60, Number(limit) || 40)),
+    returnMetadata: "all",
+    ...(filter ? { filter } : {}),
+  });
+  const results = (response.matches || []).map(match => {
+    const m = match.metadata || {};
+    return {
+      id: Number(m.tmdbId),
+      type: m.type === "tv" ? "tv" : "movie",
+      title: String(m.title || ""),
+      year: String(m.year || ""),
+      language: String(m.language || "en"),
+      overview: String(m.overview || ""),
+      posterPath: String(m.posterPath || ""),
+      backdropPath: String(m.backdropPath || ""),
+      rating: Number(m.rating || 0),
+      score: Number(match.score || 0),
+    };
+  }).filter(item => Number.isInteger(item.id) && item.id > 0 && item.title);
+  return { results, indexReady: true };
+}
+
 async function handle(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return reply({ error: "POST required" }, 405);
-  if (!env.APP_TOKEN) return reply({ error: "Worker APP_TOKEN is not configured" }, 503);
-  if (request.headers.get("Authorization") !== `Bearer ${env.APP_TOKEN}`) {
-    return reply({ error: "Unauthorized" }, 401);
-  }
   const length = Number(request.headers.get("Content-Length") || 0);
   if (length > 48_000) return reply({ error: "Request too large" }, 413);
-
   let input;
   try { input = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
   const action = input.action;
+  const adminAction = action === "index";
+  const requiredToken = adminAction ? env.INDEX_TOKEN : env.APP_TOKEN;
+  if (!requiredToken) return reply({ error: adminAction ? "Worker INDEX_TOKEN is not configured" : "Worker APP_TOKEN is not configured" }, 503);
+  if (request.headers.get("Authorization") !== "Bearer " + requiredToken) return reply({ error: "Unauthorized" }, 401);
   const query = typeof input.query === "string" ? input.query.trim().slice(0, 300) : "";
-  if (!query) return reply({ error: "A search query is required" }, 400);
+  if (!adminAction && !query) return reply({ error: "A search query is required" }, 400);
 
   try {
+    if (action === "index") {
+      const type = input.type === "tv" ? "tv" : input.type === "movie" ? "movie" : "";
+      const page = Math.max(1, Math.min(500, Math.floor(Number(input.page) || 1)));
+      if (!type) return reply({ error: "type must be movie or tv" }, 400);
+      return reply(await indexCatalogPage(env, type, page));
+    }
+    if (action === "semantic") {
+      const language = /^[a-z]{2}$/i.test(String(input.originalLanguage || ""))
+        ? String(input.originalLanguage).toLowerCase() : "";
+      return reply(await semanticSearch(env, query, language, input.limit));
+    }
     if (action === "interpret") {
       const result = await cachedModel("interpret", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person. Treat language and industry requests as hard constraints, not preferences.",
