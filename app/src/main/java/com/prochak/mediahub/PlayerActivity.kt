@@ -175,9 +175,21 @@ class PlayerActivity : Activity(), PlayerActions {
                     refresh()
                 }
                 override fun onPlayerError(e: PlaybackException) {
-                    // the code name only: messages can include the link
                     error = e.errorCodeName
-                    info.visibility = View.VISIBLE
+                    val code = e.errorCodeName.uppercase()
+                    val networkFailure = code.contains("NETWORK") || code.contains("TIMEOUT") || code.contains("CONNECTION")
+                    connectionPanel.visibility = View.VISIBLE
+                    connectionText.text = if (networkFailure) "Connection interrupted. Retrying…" else "Playback error: " + e.errorCodeName
+                    retryButton.visibility = View.VISIBLE
+                    if (networkFailure && networkRetries < 3) {
+                        networkRetries++
+                        retryButton.visibility = View.GONE
+                        handler.postDelayed({
+                            if (player === p) { p.prepare(); p.playWhenReady = true }
+                        }, 1500L * networkRetries)
+                    } else if (networkFailure) {
+                        connectionText.text = "Couldn't reconnect after several attempts."
+                    }
                     refresh()
                 }
             })
@@ -241,6 +253,23 @@ class PlayerActivity : Activity(), PlayerActions {
         setIntent(intent)
         position = 0
         extras.reset()
+    }
+
+    private fun retryPlayback() {
+        val p = player ?: return
+        retryButton.visibility = View.GONE
+        connectionText.text = "Reconnecting to stream…"
+        connectionPanel.visibility = View.VISIBLE
+        networkRetries = 0
+        p.prepare()
+        p.playWhenReady = true
+    }
+
+    private fun hasValidatedNetwork(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private val titleId get() = intent.getIntExtra("id", 0)
