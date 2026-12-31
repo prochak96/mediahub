@@ -9,3 +9,10 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 enabled = true
 invocation_logs = true
 persist = true
+
+[ai]
+binding = "AI"
+
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "mediahub-plots"
