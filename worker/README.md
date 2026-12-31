@@ -24,7 +24,7 @@ The deployed URL is shown by Wrangler (normally `https://mediahub-ai-search.<you
 ## Provider selection and fallback
 
 - By default, OpenRouter is tried first, using `openrouter/free`, then Groq if both credentials are configured.
-- Set `LLM_PROVIDER=groq` as a Worker variable to try Groq first.
+- Open `wrangler.toml` and change `LLM_PROVIDER` from `openrouter` to `groq` to try Groq first.
 - Set `OPENROUTER_MODEL` to a specific free model ID (including its `:free` suffix) if you don't want the free-model router.
 - Groq is enabled only when both `GROQ_API_KEY` and `GROQ_MODEL` are configured.
 - Provider credentials stay in Cloudflare Worker secrets; they are never packaged in the APK.
