@@ -1,5 +1,6 @@
 package com.prochak.mediahub
 
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import org.json.JSONArray
@@ -92,4 +93,15 @@ object Library {
         val rest = read(context, "list").filterNot { same(it, t) }
         write(context, "list", if (listed(context, t)) rest else listOf(json(t)) + rest)
     }
+}
+
+/** Shared context menu for watched-state actions on any title or episode card. */
+fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: Int = -1, episodeName: String = "", changed: () -> Unit = {}) {
+    val marked = Library.isMarkedWatched(context, title, season, episode)
+    val choices = arrayOf(if (marked) "Mark as unwatched" else "Mark as watched")
+    AlertDialog.Builder(context).setItems(choices) { _, _ ->
+        if (marked) Library.markUnwatched(context, title, season, episode)
+        else Library.markWatched(context, title, season, episode, episodeName)
+        changed()
+    }.show()
 }
