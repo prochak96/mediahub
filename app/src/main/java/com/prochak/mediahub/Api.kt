@@ -421,17 +421,6 @@ object Api {
         val suggested = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
             .filter { (mediaType == null || (if (it.tv) "tv" else "movie") == mediaType) &&
                 (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
-        // Some distinctive character clues are poorly represented in TMDB keywords
-        // and overviews. Resolve this well-known Hindi-film clue directly so the
-        // result does not depend on the LLM remembering to suggest the title.
-        val clueMatches = if (isBollywoodQuery(query) &&
-            Regex("(?i)\\b(?:dyslexic|dyslexia)\\b").containsMatchIn(query)) {
-            runCatching {
-                tmdbSearch(context, "Taare Zameen Par").filter {
-                    !it.tv && it.year == "2007" && it.language == "hi"
-                }
-            }.getOrDefault(emptyList())
-        } else emptyList()
         val candidates = linkedMapOf<String, Title>()
         val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
@@ -546,9 +535,6 @@ object Api {
         else (clueMatches + ordered + pool.filter { candidate -> ordered.none { it.tv == candidate.tv && it.id == candidate.id } })
             .distinctBy { it.tv to it.id }.take(resultLimit)
     }
-
-    private fun isBollywoodQuery(query: String): Boolean =
-        Regex("(?i)\\bbollywood\\b").containsMatchIn(query)
 
     /** Titles the model named, kept only if the catalogue has them. */
     private fun suggestedTitles(context: Context, list: JSONArray?): List<Title> =
