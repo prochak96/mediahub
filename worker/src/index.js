@@ -131,6 +131,14 @@ async function indexCatalogPage(env, type, page, forceRefresh = false, multiling
     return title + ". " + year + ". " + (item.overview || "");
   });
   const vectors = await embedTexts(env, texts, model);
+  if (vectors.length !== missingRows.length) {
+    throw new Error(`Embedding count mismatch: expected ${missingRows.length}, received ${vectors.length}`);
+  }
+  const invalidVector = vectors.findIndex(vector => !Array.isArray(vector) || vector.length !== dimensions
+    || vector.some(value => !Number.isFinite(value)));
+  if (invalidVector !== -1) {
+    throw new Error(`Embedding dimension/value mismatch for ${model}: expected ${dimensions} finite values; vector ${invalidVector} is invalid`);
+  }
   const records = missingRows.map((item, i) => ({
     id: type + "-" + item.id,
     values: vectors[i],
@@ -145,9 +153,19 @@ async function indexCatalogPage(env, type, page, forceRefresh = false, multiling
       backdropPath: String(item.backdrop_path || ""),
       rating: Number(item.vote_average || 0),
     },
-  })).filter(record => Array.isArray(record.values) && record.values.length === 768);
-  if (records.length) await env.VECTORIZE.upsert(records);
-  return { indexed: records.length, skipped: rows.length - records.length, page, totalPages: payload.total_pages || 0, type };
+  }));
+  // Always write to the same index selected for this model. A dimension or
+  // model mismatch now fails loudly instead of silently reporting zero indexed.
+  await vectorize.upsert(records);
+  return {
+    indexed: records.length,
+    skipped: rows.length - records.length,
+    page,
+    totalPages: payload.total_pages || 0,
+    type,
+    index: multilingual ? "mediahub-plots-multilingual" : "mediahub-plots",
+    dimensions,
+  };
 }
 
 async function semanticSearch(env, query, language, limit) {
