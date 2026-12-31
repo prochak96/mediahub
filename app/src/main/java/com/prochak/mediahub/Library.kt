@@ -142,15 +142,19 @@ fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: 
                 changed()
             }
         }
+        fun themedTextColor(attribute: Int, fallback: Int): Int {
+            val values = context.obtainStyledAttributes(intArrayOf(attribute))
+            return try { values.getColor(0, fallback) } finally { values.recycle() }
+        }
         row.addView(android.widget.TextView(context).apply {
             text = label
             textSize = 16f
-            setTextColor(context.getColor(android.R.color.primary_text_light))
+            setTextColor(themedTextColor(android.R.attr.textColorPrimary, android.graphics.Color.WHITE))
         })
         if (description != null) row.addView(android.widget.TextView(context).apply {
             text = description
             textSize = 12f
-            setTextColor(context.getColor(android.R.color.secondary_text_light))
+            setTextColor(themedTextColor(android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY))
             setPadding(0, dp(context, 3), 0, 0)
         })
         content.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
