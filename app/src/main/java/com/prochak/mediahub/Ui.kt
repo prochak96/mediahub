@@ -266,6 +266,20 @@ object Ui {
                     FrameLayout.LayoutParams(-1, dp(context, 4), Gravity.BOTTOM))
             }
         }
+        if (Library.isMarkedWatched(context, t)) {
+            val picture = card.getChildAt(0) as? FrameLayout
+            picture?.addView(text(context, "✓", 15f, Color.WHITE, bold = true).apply {
+                background = shape(context, 0xCC16834A.toInt(), 16)
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 6), dp(context, 4), dp(context, 6), dp(context, 4))
+            }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(context, 6); marginEnd = dp(context, 6)
+            })
+        }
+        card.setOnLongClickListener {
+            showWatchActions(context, t)
+            true
+        }
         Ratings.title(context, t.tv, t.id) {
             val first = it.label(t.rating).split("   ").first()
             val progressLabel = watched?.let {
