@@ -1,0 +1,62 @@
+name: Populate multilingual MediaHub catalogue
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/index-multilingual.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Index all movie and TV catalogue pages
+        env:
+          WORKER_URL: ${{ secrets.MEDIAHUB_WORKER_URL }}
+          INDEX_TOKEN: ${{ secrets.MEDIAHUB_INDEX_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$WORKER_URL" || -z "$INDEX_TOKEN" ]]; then
+            echo "Add MEDIAHUB_WORKER_URL and MEDIAHUB_INDEX_TOKEN in GitHub Actions secrets."
+            exit 1
+          fi
+          WORKER_URL="${WORKER_URL%/}"
+          for type in movie tv; do
+            for page in $(seq 1 500); do
+              echo "Indexing multilingual $type page $page"
+              attempt=1
+              while true; do
+                response_file=$(mktemp)
+                if http_code=$(curl --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 \
+                  --output "$response_file" --write-out "%{http_code}" \
+                  -X POST "$WORKER_URL/search" \
+                  -H "Authorization: Bearer $INDEX_TOKEN" \
+                  -H "Content-Type: application/json" \
+                  --data "{\"action\":\"index-multilingual\",\"type\":\"$type\",\"page\":$page}"); then
+                  :
+                else
+                  http_code="000"
+                fi
+                body=$(cat "$response_file")
+                rm -f "$response_file"
+                if [[ "$http_code" =~ ^2 ]]; then
+                  echo "$body"
+                  break
+                fi
+                echo "HTTP $http_code on $type page $page (attempt $attempt): $body"
+                if (( attempt >= 8 )); then
+                  echo "Giving up. Re-run the workflow; existing vectors will be skipped."
+                  exit 1
+                fi
+                sleep $(( attempt * 5 ))
+                attempt=$(( attempt + 1 ))
+              done
+            done
+          done
