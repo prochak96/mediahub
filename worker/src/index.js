@@ -100,10 +100,11 @@ async function embedTexts(env, texts) {
 async function indexCatalogPage(env, type, page) {
   if (!env.TMDB_API_KEY) throw new Error("Configure TMDB_API_KEY as a Worker secret");
   if (!env.AI || !env.VECTORIZE) throw new Error("Configure Workers AI and Vectorize bindings");
+  const isV3Key = /^[a-f0-9]{32}$/i.test(env.TMDB_API_KEY);
   const url = "https://api.themoviedb.org/3/discover/" + type
     + "?include_adult=false&include_video=false&sort_by=popularity.desc&page=" + page
-    + "&api_key=" + encodeURIComponent(env.TMDB_API_KEY);
-  const response = await fetch(url);
+    + (isV3Key ? "&api_key=" + encodeURIComponent(env.TMDB_API_KEY) : "");
+  const response = await fetch(url, isV3Key ? {} : { headers: { Authorization: "Bearer " + env.TMDB_API_KEY } });
   if (!response.ok) throw new Error("TMDB catalogue request failed: HTTP " + response.status);
   const payload = await response.json();
   const rows = (payload.results || []).filter(item => item && item.id && item.overview
