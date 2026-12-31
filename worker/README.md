@@ -8,11 +8,10 @@ This optional Cloudflare Worker adds natural-language interpretation and semanti
    `npm install -g wrangler`
    `wrangler login`
 2. From this directory, configure at least one provider:
-   - OpenRouter (recommended default; free model router):
-     `wrangler secret put OPENROUTER_API_KEY`
-   - Or Groq:
+   - Groq (default):
      `wrangler secret put GROQ_API_KEY`
-     `wrangler secret put GROQ_MODEL` (use a model currently available to your Groq account)
+   - Optional OpenRouter fallback:
+     `wrangler secret put OPENROUTER_API_KEY`
 3. Protect your endpoint with a shared app token (required):
    `wrangler secret put APP_TOKEN`
    Enter the same value under **Settings → Accounts and keys → AI search Worker access token** in MediaHub.
@@ -23,13 +22,14 @@ The deployed URL is shown by Wrangler (normally `https://mediahub-ai-search.<you
 
 ## Provider selection and fallback
 
-- By default, OpenRouter is tried first, using `openrouter/free`, then Groq if both credentials are configured.
-- Open `wrangler.toml` and change `LLM_PROVIDER` from `openrouter` to `groq` to try Groq first.
+- Groq is tried first by default, using `openai/gpt-oss-120b` (configured as `GROQ_MODEL` in `wrangler.toml`).
+- If Groq fails and an OpenRouter key is configured, the Worker falls back to OpenRouter using `openrouter/free`.
+- Change `LLM_PROVIDER` to `openrouter` in `wrangler.toml` to try OpenRouter first.
 - Set `OPENROUTER_MODEL` to a specific free model ID (including its `:free` suffix) if you don't want the free-model router.
-- Groq is enabled only when both `GROQ_API_KEY` and `GROQ_MODEL` are configured.
+- Groq is enabled when `GROQ_API_KEY` and `GROQ_MODEL` are configured; the default model is already in `wrangler.toml`.
 - Provider credentials stay in Cloudflare Worker secrets; they are never packaged in the APK.
 
-OpenRouter's free-model allowance is currently 50 requests/day and 20/minute for accounts that have purchased less than $10 in credits. Each uncached AI search normally makes two model requests (interpretation and ranking); repeated requests are cached for an hour where Cloudflare's edge cache is available. With the default 50-request daily cap, plan for roughly 25 uncached full searches/day if OpenRouter is the only provider. Limits and available free models can change. See https://openrouter.ai/docs/api_reference/limits.
+Groq's free developer tier has model-specific rate and token limits; check the current limits for your account and selected model. OpenRouter's free-model allowance can serve as a backup, but has its own changing daily and per-minute limits. Each uncached AI search normally makes two model requests (interpretation and ranking); repeated requests are cached for an hour where Cloudflare's edge cache is available. See https://console.groq.com/docs/rate-limits and https://openrouter.ai/docs/api_reference/limits.
 
 ## Behaviour and privacy
 
