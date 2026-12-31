@@ -135,7 +135,7 @@ fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: 
             setPadding(dp(context, 4), dp(context, 13), dp(context, 4), dp(context, 13))
             val value = android.util.TypedValue()
             context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
-            background = androidx.core.content.res.ResourcesCompat.getDrawable(context.resources, value.resourceId, context.theme)
+            background = context.getDrawable(value.resourceId)
             setOnClickListener {
                 dialog.dismiss()
                 action()
@@ -145,12 +145,12 @@ fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: 
         row.addView(android.widget.TextView(context).apply {
             text = label
             textSize = 16f
-            setTextColor(androidx.core.content.ContextCompat.getColor(context, android.R.color.primary_text_light))
+            setTextColor(context.getColor(android.R.color.primary_text_light))
         })
         if (description != null) row.addView(android.widget.TextView(context).apply {
             text = description
             textSize = 12f
-            setTextColor(androidx.core.content.ContextCompat.getColor(context, android.R.color.secondary_text_light))
+            setTextColor(context.getColor(android.R.color.secondary_text_light))
             setPadding(0, dp(context, 3), 0, 0)
         })
         content.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
