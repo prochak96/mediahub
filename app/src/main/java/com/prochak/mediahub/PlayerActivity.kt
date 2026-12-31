@@ -6,6 +6,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +18,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -43,6 +47,11 @@ class PlayerActivity : Activity(), PlayerActions {
     private var audioDecoder = "-"
     private var audioOutput = "-"
     private var error: String? = null
+    private var networkRetries = 0
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private lateinit var connectionPanel: LinearLayout
+    private lateinit var connectionText: TextView
+    private lateinit var retryButton: TextView
     private var position = 0L
     private lateinit var extras: PlayerExtras
     private lateinit var controls: PlayerControls
@@ -92,6 +101,16 @@ class PlayerActivity : Activity(), PlayerActions {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         stage = FrameLayout(this).apply { addView(view) }
         root.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        connectionPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(24, 18, 24, 18); background = Ui.shape(this@PlayerActivity, 0xE6222732.toInt(), 14)
+            visibility = View.GONE
+        }
+        connectionText = Ui.text(this, "Connection interrupted", 14f, Color.WHITE, bold = true)
+        retryButton = Ui.pill(this, "Retry now", primary = true) { retryPlayback() }
+        connectionPanel.addView(connectionText)
+        connectionPanel.addView(Ui.space(this, retryButton, top = 10))
+        root.addView(connectionPanel, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@PlayerActivity, 28) })
         controls = PlayerControls(this, this)
         stage.addView(controls)
         setContentView(root)
