@@ -163,18 +163,21 @@ async function semanticSearch(env, query, language, limit) {
       ...(filter ? { filter } : {}),
     });
   }
-  // Prefer multilingual retrieval when its index is provisioned and populated.
-  // During migration, fall back to the original English index if it has no hits.
-  let response;
+  // Prefer multilingual matches, but fill any remaining slots from the old
+  // English index while the new catalogue is being populated.
+  let matches = [];
   let usedMultilingual = false;
   if (env.VECTORIZE_MULTI) {
-    response = await queryIndex(env.VECTORIZE_MULTI, MULTILINGUAL_EMBEDDING_MODEL);
-    usedMultilingual = (response.matches || []).length > 0;
+    const multilingual = await queryIndex(env.VECTORIZE_MULTI, MULTILINGUAL_EMBEDDING_MODEL);
+    matches = multilingual.matches || [];
+    usedMultilingual = matches.length > 0;
   }
-  if (!usedMultilingual && env.VECTORIZE) {
-    response = await queryIndex(env.VECTORIZE, EMBEDDING_MODEL);
+  if (env.VECTORIZE && matches.length < topK) {
+    const english = await queryIndex(env.VECTORIZE, EMBEDDING_MODEL);
+    matches = [...matches, ...(english.matches || [])];
   }
-  const results = (response?.matches || []).map(match => {
+  const seen = new Set();
+  const results = matches.map(match => {
     const m = match.metadata || {};
     return {
       id: Number(m.tmdbId),
@@ -188,7 +191,13 @@ async function semanticSearch(env, query, language, limit) {
       rating: Number(m.rating || 0),
       score: Number(match.score || 0),
     };
-  }).filter(item => Number.isInteger(item.id) && item.id > 0 && item.title);
+  }).filter(item => {
+    if (!Number.isInteger(item.id) || item.id <= 0 || !item.title) return false;
+    const key = item.type + ":" + item.id;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, topK);
   return { results, indexReady: true, multilingual: usedMultilingual };
 }
 
