@@ -171,6 +171,12 @@ class PlayerActivity : Activity(), PlayerActions {
                 ) = refresh()
             })
             p.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        networkRetries = 0
+                        connectionPanel.visibility = View.GONE
+                    }
+                }
                 override fun onTracksChanged(tracks: Tracks) {
                     chooseSubtitles(tracks)
                     refresh()
@@ -278,9 +284,11 @@ class PlayerActivity : Activity(), PlayerActions {
             }
             override fun onLost(network: Network) {
                 runOnUiThread {
-                    connectionPanel.visibility = View.VISIBLE
-                    connectionText.text = "Internet connection lost. Waiting for connection…"
-                    retryButton.visibility = View.GONE
+                    if (!hasValidatedNetwork()) {
+                        connectionPanel.visibility = View.VISIBLE
+                        connectionText.text = "Internet connection lost. Waiting for connection…"
+                        retryButton.visibility = View.GONE
+                    }
                 }
             }
         }
