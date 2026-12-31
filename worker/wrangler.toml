@@ -16,3 +16,7 @@ binding = "AI"
 [[vectorize]]
 binding = "VECTORIZE"
 index_name = "mediahub-plots"
+
+[[vectorize]]
+binding = "VECTORIZE_MULTI"
+index_name = "mediahub-plots-multilingual"
