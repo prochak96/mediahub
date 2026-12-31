@@ -3,6 +3,7 @@
 package com.prochak.mediahub
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.app.AlertDialog
 import android.graphics.Color
 import android.net.Uri
