@@ -350,6 +350,41 @@ object Api {
         }
     }
 
+    /** Detect explicit original-language constraints even when the AI interpreter is unavailable. */
+    private fun requestedLanguage(query: String): String? {
+        val aliases = linkedMapOf(
+            "mandarin" to "zh", "cantonese" to "zh", "chinese" to "zh",
+            "portuguese" to "pt", "spanish" to "es", "english" to "en",
+            "french" to "fr", "german" to "de", "italian" to "it",
+            "japanese" to "ja", "korean" to "ko", "russian" to "ru",
+            "arabic" to "ar", "turkish" to "tr", "persian" to "fa", "farsi" to "fa",
+            "indonesian" to "id", "malay" to "ms", "vietnamese" to "vi",
+            "filipino" to "tl", "tagalog" to "tl", "polish" to "pl",
+            "dutch" to "nl", "swedish" to "sv", "danish" to "da",
+            "norwegian" to "no", "finnish" to "fi", "greek" to "el",
+            "hebrew" to "he", "czech" to "cs", "hungarian" to "hu",
+            "romanian" to "ro", "ukrainian" to "uk", "croatian" to "hr",
+            "serbian" to "sr", "slovak" to "sk", "bulgarian" to "bg",
+            "icelandic" to "is", "estonian" to "et", "latvian" to "lv",
+            "lithuanian" to "lt", "swahili" to "sw", "afrikaans" to "af",
+            "azerbaijani" to "az", "georgian" to "ka", "armenian" to "hy",
+            "khmer" to "km", "burmese" to "my", "thai" to "th",
+            "assamese" to "as", "odia" to "or", "oriya" to "or",
+            "gujarati" to "gu", "marathi" to "mr", "punjabi" to "pa",
+            "urdu" to "ur", "bengali" to "bn", "bangla" to "bn",
+            "tamil" to "ta", "telugu" to "te", "malayalam" to "ml",
+            "kannada" to "kn", "hindi" to "hi", "bollywood" to "hi",
+            "kollywood" to "ta", "tollywood" to "te", "mollywood" to "ml",
+            "sandalwood" to "kn"
+        )
+        val normalized = query.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        if (!Regex("\\b(movie|movies|film|films|cinema|drama|dramas|show|shows|series|anime|language|in|from|only)\\b")
+                .containsMatchIn(normalized)) return null
+        return aliases.entries.sortedByDescending { it.key.length }.firstNotNullOfOrNull { (name, code) ->
+            if (Regex("\\b" + Regex.escape(name) + "\\b").containsMatchIn(normalized)) code else null
+        }
+    }
+
     /** LLM interprets intent and reranks real TMDB candidates; it never invents catalogue entries. */
     private fun llmSearch(context: Context, query: String): List<Title>? {
         val endpoint = Settings.get(context, "llm_endpoint").trim().trimEnd('/')
@@ -373,10 +408,9 @@ object Api {
         val year = plan.optString("year")
         // "Bollywood" is a hard Hindi-language/Indian-origin constraint. Do not
         // let a broad title/person search or the ranker reintroduce other industries.
-        val requestedLanguage = plan.optString("originalLanguage").lowercase()
+        val interpretedLanguage = plan.optString("originalLanguage").lowercase()
             .takeIf { Regex("^[a-z]{2}$").matches(it) }
-        val languageConstraint = if (Regex("(?i)\\bbollywood\\b|\\bhindi(?:-language)?\\s+(?:films?|movies?|cinema)\\b").containsMatchIn(query)) "hi"
-            else requestedLanguage
+        val languageConstraint = requestedLanguage(query) ?: interpretedLanguage
         val candidates = linkedMapOf<String, Title>()
         val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
@@ -448,7 +482,9 @@ object Api {
                     backdrop = item.optString("backdropPath").ifEmpty { null },
                     overview = item.optString("overview"),
                 )
-                semanticCandidates["${semanticTitle.tv}:${semanticTitle.id}"] = semanticTitle
+                if (languageConstraint == null || semanticTitle.language == languageConstraint) {
+                    semanticCandidates["${semanticTitle.tv}:${semanticTitle.id}"] = semanticTitle
+                }
             }
         }
         val pool = (semanticCandidates.values + candidates.values)
@@ -476,14 +512,11 @@ object Api {
     }
 
     fun search(context: Context, query: String): List<Title> {
-        val requireHindi = Regex("(?i)\\bbollywood\\b|\\bhindi(?:-language)?\\s+(?:films?|movies?|cinema)\\b").containsMatchIn(query)
+        val languageConstraint = requestedLanguage(query)
         if (Settings.get(context, "llm_endpoint").isNotBlank()) {
             val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
-            if (requireHindi) {
-                aiResults.orEmpty().filter { it.language == "hi" }.takeIf { it.isNotEmpty() }?.let { return it }
-            } else {
-                aiResults?.takeIf { it.isNotEmpty() }?.let { return it }
-            }
+            aiResults?.filter { languageConstraint == null || it.language == languageConstraint }
+                ?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         // "alien 1979" narrows by year; natural-language queries also search
         // people (cast/crew) and TMDB keywords (plot, subject and themes).
@@ -501,11 +534,11 @@ object Api {
             val shows = of("series")
             if (films.isFailure && shows.isFailure) films.getOrThrow()
             val merged = Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
-            return merged.filter { (year == null || it.year == year) && (!requireHindi || it.language == "hi") }
+            return merged.filter { (year == null || it.year == year) && (languageConstraint == null || it.language == languageConstraint) }
         }
         val semanticHits = smartSearch(context, query)
         val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }
-        return combined.filter { (year == null || it.year == year) && (!requireHindi || it.language == "hi") }.ifEmpty { if (requireHindi) emptyList() else combined }
+        return combined.filter { (year == null || it.year == year) && (languageConstraint == null || it.language == languageConstraint) }
     }
 
     private fun tmdbSearch(context: Context, name: String): List<Title> {
