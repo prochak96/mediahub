@@ -3,8 +3,22 @@ name: Index MediaHub plot catalogue
 on:
   workflow_dispatch:
     inputs:
-      pages:
-        description: "Popular pages to index per type (20 titles per page; 1–500)"
+      type:
+        description: "Which catalogue to index"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - movie
+          - tv
+      start_page:
+        description: "First page to process (1–500)"
+        required: true
+        default: "1"
+        type: string
+      end_page:
+        description: "Last page to process (1–500)"
         required: true
         default: "100"
         type: string
@@ -19,17 +33,28 @@ jobs:
     steps:
       - name: Validate inputs
         shell: bash
+        env:
+          START_PAGE: ${{ inputs.start_page }}
+          END_PAGE: ${{ inputs.end_page }}
         run: |
-          PAGES="${{ inputs.pages }}"
-          if ! [[ "$PAGES" =~ ^[0-9]+$ ]] || (( PAGES < 1 || PAGES > 500 )); then
-            echo "pages must be an integer from 1 to 500"
+          set -euo pipefail
+          for value in "$START_PAGE" "$END_PAGE"; do
+            if ! [[ "$value" =~ ^[0-9]+$ ]] || (( value < 1 || value > 500 )); then
+              echo "start_page and end_page must be integers from 1 to 500"
+              exit 1
+            fi
+          done
+          if (( START_PAGE > END_PAGE )); then
+            echo "start_page cannot be greater than end_page"
             exit 1
           fi
-      - name: Index movie and TV overviews
+      - name: Index selected catalogue pages
         env:
           WORKER_URL: ${{ secrets.MEDIAHUB_WORKER_URL }}
           INDEX_TOKEN: ${{ secrets.MEDIAHUB_INDEX_TOKEN }}
-          PAGES: ${{ inputs.pages }}
+          TYPE: ${{ inputs.type }}
+          START_PAGE: ${{ inputs.start_page }}
+          END_PAGE: ${{ inputs.end_page }}
         shell: bash
         run: |
           set -euo pipefail
@@ -38,14 +63,35 @@ jobs:
             exit 1
           fi
           WORKER_URL="${WORKER_URL%/}"
-          for type in movie tv; do
-            for page in $(seq 1 "$PAGES"); do
-              echo "Indexing $type page $page of $PAGES"
-              curl --fail --silent --show-error --retry 3 --retry-delay 2 \
-                -X POST "$WORKER_URL/search" \
-                -H "Authorization: Bearer $INDEX_TOKEN" \
-                -H "Content-Type: application/json" \
-                --data "{\"action\":\"index\",\"type\":\"$type\",\"page\":$page}"
-              echo
+          if [[ "$TYPE" == "both" ]]; then
+            TYPES=(movie tv)
+          else
+            TYPES=("$TYPE")
+          fi
+          for type in "${TYPES[@]}"; do
+            for page in $(seq "$START_PAGE" "$END_PAGE"); do
+              echo "Indexing $type page $page"
+              attempt=1
+              while true; do
+                response_file=$(mktemp)
+                http_code=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
+                  -X POST "$WORKER_URL/search" \
+                  -H "Authorization: Bearer $INDEX_TOKEN" \
+                  -H "Content-Type: application/json" \
+                  --data "{\"action\":\"index\",\"type\":\"$type\",\"page\":$page}")
+                body=$(cat "$response_file")
+                rm -f "$response_file"
+                if [[ "$http_code" =~ ^2 ]]; then
+                  echo "$body"
+                  break
+                fi
+                echo "HTTP $http_code on $type page $page (attempt $attempt): $body"
+                if (( attempt >= 8 )); then
+                  echo "Giving up. Re-run from page $page; existing vectors will be skipped."
+                  exit 1
+                fi
+                sleep $(( attempt * 5 ))
+                attempt=$(( attempt + 1 ))
+              done
             done
           done
