@@ -394,8 +394,12 @@ object Api {
         val endpoint = Settings.get(context, "llm_endpoint").trim().trimEnd('/')
         if (!endpoint.startsWith("https://")) return null
         val token = Settings.get(context, "llm_access_token")
-        val plan = postJson("$endpoint/search", JSONObject()
-            .put("action", "interpret").put("query", query), token)
+        // A failed step is no reason to give up: plot matching may still work without it.
+        val interpreted = runCatching {
+            postJson("$endpoint/search", JSONObject()
+                .put("action", "interpret").put("query", query), token)
+        }.getOrNull()
+        val plan = interpreted ?: JSONObject()
         val titleQuery = plan.optString("titleQuery").ifBlank { query }
         val personQuery = plan.optString("personQuery")
         val keywordQueries = mutableListOf<String>()
@@ -409,7 +413,8 @@ object Api {
         if (keywordQueries.isEmpty()) {
             plan.optString("keywordQuery").trim().takeIf { it.isNotEmpty() }?.let(keywordQueries::add)
         }
-        val year = plan.optString("year")
+        // only a year the person typed may narrow the results; the model can make one up
+        val year = plan.optString("year").takeIf { it.isNotEmpty() && it in query }.orEmpty()
         val specificSearch = plan.optString("searchMode") == "specific"
         val resultLimit = if (specificSearch) 8 else 40
         // "Bollywood" is a hard Hindi-language/Indian-origin constraint. Do not
@@ -505,7 +510,9 @@ object Api {
                 }
             }
         }
-        val pool = (clueMatches + suggested + semanticCandidates.values + candidates.values)
+        // neither AI step answered: leave it to the ordinary search
+        if (interpreted == null && semantic == null) return null
+        val pool = (suggested + semanticCandidates.values + candidates.values)
             .distinctBy { it.tv to it.id }
             .filter { year.isBlank() || it.year == year }
         if (pool.isEmpty()) return null
@@ -530,9 +537,10 @@ object Api {
             if (ordered.none { it.tv == title.tv && it.id == title.id }) ordered += title
         }
         // Specific identifying queries should not be padded with weak tail matches.
-        return if (specificSearch) (clueMatches + ordered)
-            .distinctBy { it.tv to it.id }.take(resultLimit)
-        else (clueMatches + ordered + pool.filter { candidate -> ordered.none { it.tv == candidate.tv && it.id == candidate.id } })
+        // The ranker may trim weak matches, but not lose titles that were named for this search.
+        return if (specificSearch) (ordered + suggested).distinctBy { it.tv to it.id }
+            .ifEmpty { pool }.take(resultLimit)
+        else (ordered + pool.filter { candidate -> ordered.none { it.tv == candidate.tv && it.id == candidate.id } })
             .distinctBy { it.tv to it.id }.take(resultLimit)
     }
 
