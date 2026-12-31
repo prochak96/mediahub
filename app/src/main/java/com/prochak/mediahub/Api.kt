@@ -410,6 +410,8 @@ object Api {
             plan.optString("keywordQuery").trim().takeIf { it.isNotEmpty() }?.let(keywordQueries::add)
         }
         val year = plan.optString("year")
+        val specificSearch = plan.optString("searchMode") == "specific"
+        val resultLimit = if (specificSearch) 8 else 40
         // "Bollywood" is a hard Hindi-language/Indian-origin constraint. Do not
         // let a broad title/person search or the ranker reintroduce other industries.
         val interpretedLanguage = plan.optString("originalLanguage").lowercase()
@@ -480,7 +482,7 @@ object Api {
                 .put("action", "semantic")
                 .put("query", query)
                 .put("originalLanguage", languageConstraint ?: "")
-                .put("limit", 50), token)
+                .put("limit", if (specificSearch) 30 else 50), token)
         }.getOrNull()
         objects(semantic?.optJSONArray("results")).forEach { item ->
             val id = item.optInt("id")
@@ -513,12 +515,12 @@ object Api {
                 .put("title", t.name).put("year", t.year).put("overview", t.overview.take(320)))
         }
         // ranking only tidies the order, so failing at it mustn't lose what was found
-        if (rows.length() == 0) return pool.take(40)
+        if (rows.length() == 0) return pool.take(resultLimit)
         val ranked = runCatching {
             postJson("$endpoint/search", JSONObject()
                 .put("action", "rank").put("query", query).put("candidates", rows), token)
                 .optJSONArray("ranked")
-        }.getOrNull() ?: return pool.take(40)
+        }.getOrNull() ?: return pool.take(resultLimit)
         val byId = pool.associateBy { "${it.tv}:${it.id}" }
         val ordered = mutableListOf<Title>()
         for (i in 0 until ranked.length()) {
@@ -527,8 +529,10 @@ object Api {
             val title = byId["$tv:${item.optInt("id")}"] ?: continue
             if (ordered.none { it.tv == title.tv && it.id == title.id }) ordered += title
         }
-        return (ordered + pool.filter { candidate -> ordered.none { it.tv == candidate.tv && it.id == candidate.id } })
-            .take(40)
+        // Specific identifying queries should not be padded with weak tail matches.
+        return if (specificSearch) ordered.take(resultLimit)
+        else (ordered + pool.filter { candidate -> ordered.none { it.tv == candidate.tv && it.id == candidate.id } })
+            .take(resultLimit)
     }
 
     /** Titles the model named, kept only if the catalogue has them. */
