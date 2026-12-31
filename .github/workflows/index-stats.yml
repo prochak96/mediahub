@@ -1,0 +1,33 @@
+name: Check MediaHub Vectorize catalogue size
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read Vectorize index count
+        env:
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$ACCOUNT_ID" || -z "$API_TOKEN" ]]; then
+            echo "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN."
+            exit 1
+          fi
+          response=$(curl --fail --silent --show-error \
+            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/vectorize/v2/indexes/mediahub-plots/list?count=1" \
+            -H "Authorization: Bearer $API_TOKEN")
+          echo "$response" | jq '{totalCount: .result.totalCount, returned: .result.count, success: .success}'
+          count=$(echo "$response" | jq -r '.result.totalCount // empty')
+          if [[ -z "$count" ]]; then
+            echo "Cloudflare did not return totalCount."
+            exit 1
+          fi
+          echo "MEDIAHUB_VECTOR_COUNT=$count"
