@@ -200,7 +200,7 @@ async function handle(request, env) {
   let input;
   try { input = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
   const action = input.action;
-  const adminAction = action === "index" || action === "stats";
+  const adminAction = action === "index" || action === "index-multilingual" || action === "stats";
   const requiredToken = adminAction ? env.INDEX_TOKEN : env.APP_TOKEN;
   if (!requiredToken) return reply({ error: adminAction ? "Worker INDEX_TOKEN is not configured" : "Worker APP_TOKEN is not configured" }, 503);
   if (request.headers.get("Authorization") !== "Bearer " + requiredToken) return reply({ error: "Unauthorized" }, 401);
