@@ -1,6 +1,11 @@
 name: Set up MediaHub semantic index
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/setup-semantic-index.yml"
   workflow_dispatch:
 
 permissions:
@@ -10,6 +15,9 @@ jobs:
   provision:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+
       - name: Create Vectorize index and language metadata filter
         working-directory: worker
         env:
@@ -22,9 +30,12 @@ jobs:
             echo "Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Actions secrets."
             exit 1
           fi
+
           if npx --yes wrangler@latest vectorize info mediahub-plots --json >/dev/null 2>&1; then
             echo "Vectorize index mediahub-plots already exists."
           else
             npx --yes wrangler@latest vectorize create mediahub-plots --dimensions=768 --metric=cosine
           fi
-          npx --yes wrangler@latest vectorize create-metadata-index mediahub-plots --property-name=language --type=string             || echo "The language metadata index may already exist; verify it before indexing."
+
+          npx --yes wrangler@latest vectorize create-metadata-index mediahub-plots --property-name=language --type=string \
+            || echo "The language metadata index may already exist; verify it before indexing."
