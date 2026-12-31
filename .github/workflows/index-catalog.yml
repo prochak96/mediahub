@@ -80,6 +80,8 @@ jobs:
           for type in "${TYPES[@]}"; do
             for page in $(seq "$START_PAGE" "$END_PAGE"); do
               echo "Indexing $type page $page"
+              ACTION="index"
+              if [[ "$INDEX_TARGET" == "multilingual" ]]; then ACTION="index-multilingual"; fi
               attempt=1
               while true; do
                 response_file=$(mktemp)
