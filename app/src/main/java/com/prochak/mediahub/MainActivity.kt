@@ -22,6 +22,10 @@ import android.widget.TextView
  * and rows of things to watch. Typing swaps the rows for results.
  */
 class MainActivity : Activity() {
+    companion object {
+        /** Session-only dismissals: cleared naturally when the app process exits. */
+        private val dismissedContinueCards = HashSet<String>()
+    }
     private lateinit var picture: ImageView
     private lateinit var heroTitle: TextView
     private lateinit var heroAbout: LinearLayout
@@ -309,17 +313,30 @@ class MainActivity : Activity() {
         val focused = currentFocus
         watching.removeAllViews()
         mine.removeAllViews()
-        val resume = Library.continueWatching(this).take(15)
+        val resume = Library.continueWatching(this).filterNot { dismissedContinueCards.contains(continueKey(it)) }
         if (resume.isNotEmpty()) {
             val cards = shelf(watching, "Continue watching")
             for (w in resume) {
                 val where = if (w.title.tv) "S%02dE%02d".format(w.season, w.episode) else "Film"
                 val left = ((w.duration - w.position) / 60_000).coerceAtLeast(0)
                 val state = if (w.finished) "$where · next episode" else "$where · $left min left"
-                val (card, _) = Ui.card(this, w.title.backdrop ?: w.title.poster, w.title.name, state, 192, 108,
-                    size = "w500", progress = w.progress, onFocus = { show(w.title, where) }) {
-                    Ui.open(this, w.title)
+                val cardPair = Ui.card(this, w.title.backdrop ?: w.title.poster,
+                    if (w.title.tv) "${w.title.name} · $where" else w.title.name, state, 192, 108,
+                    size = "w500", progress = w.progress, onFocus = { show(w.title, where) }) { Ui.open(this, w.title) }
+                val card = cardPair.first
+                val art = card.getChildAt(0) as? FrameLayout
+                val dismiss = Ui.text(this, "×", 20f, Ui.TEXT, bold = true).apply {
+                    gravity = android.view.Gravity.CENTER
+                    background = Ui.shape(this@MainActivity, 0xCC11151D.toInt(), 18)
+                    isFocusable = true; isClickable = true
+                    contentDescription = "Dismiss continue watching card"
+                    setPadding(Ui.dp(this@MainActivity, 7), 0, Ui.dp(this@MainActivity, 7), 0)
+                    setOnClickListener { dismissedContinueCards.add(continueKey(w)); personal() }
                 }
+                art?.addView(dismiss, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                    topMargin = Ui.dp(this@MainActivity, 5); marginEnd = Ui.dp(this@MainActivity, 5)
+                })
+                card.setOnLongClickListener { showWatchActions(this, w.title, w.season, w.episode, w.episodeName) { personal() }; true }
                 cards.addView(card)
             }
             if (hero == null) show(resume.first().title)
@@ -331,6 +348,8 @@ class MainActivity : Activity() {
         }
         if (focused != null && !focused.isAttachedToWindow) first(watching)
     }
+
+    private fun continueKey(w: Watched) = "${if (w.title.tv) "tv" else "movie"}:${w.title.id}:${w.season}:${w.episode}"
 
     private fun first(rows: LinearLayout) {
         val strip = rows.getChildAt(1) as? android.widget.HorizontalScrollView ?: return
