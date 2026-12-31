@@ -343,6 +343,7 @@ class ScreensTest {
         override fun xray() = Unit
         override fun info() = Unit
         override fun back() = Unit
+        override fun fullscreen() = Unit
         override fun visibility(visible: Boolean) = Unit
     }
 
