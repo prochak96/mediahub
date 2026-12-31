@@ -7,6 +7,13 @@ on:
     paths:
       - ".github/workflows/index-stats.yml"
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - "Populate multilingual MediaHub catalogue"
+    types:
+      - completed
+    branches:
+      - main
 
 permissions:
   contents: read
