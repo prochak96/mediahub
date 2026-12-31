@@ -330,7 +330,102 @@ object Api {
         return first?.takeIf { it.available }?.let { season + 1 to it }
     }
 
+    private fun postJson(url: String, body: JSONObject, token: String = ""): JSONObject {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 25_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            if (connection.responseCode !in 200..299) throw IOException("AI search unavailable")
+            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } catch (e: IOException) {
+            throw IOException("AI search unavailable")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** LLM interprets intent and reranks real TMDB candidates; it never invents catalogue entries. */
+    private fun llmSearch(context: Context, query: String): List<Title>? {
+        val endpoint = Settings.get(context, "llm_endpoint").trim().trimEnd('/')
+        if (!endpoint.startsWith("https://")) return null
+        val token = Settings.get(context, "llm_access_token")
+        val plan = postJson("$endpoint/search", JSONObject()
+            .put("action", "interpret").put("query", query), token)
+        val titleQuery = plan.optString("titleQuery").ifBlank { query }
+        val personQuery = plan.optString("personQuery")
+        val keywordQuery = plan.optString("keywordQuery")
+        val year = plan.optString("year")
+        val candidates = linkedMapOf<String, Title>()
+        fun add(items: List<Title>) {
+            for (item in items) {
+                candidates["${item.tv}:${item.id}"] = item
+                if (candidates.size >= 60) break
+            }
+        }
+        runCatching { add(tmdbSearch(context, titleQuery)) }
+        if (personQuery.isNotBlank() && candidates.size < 60) {
+            val people = runCatching {
+                objects(tmdb(context, "/search/person?include_adult=false&query=${encode(personQuery)}", interactive = true)
+                    .optJSONArray("results")).take(3)
+            }.getOrDefault(emptyList())
+            for (person in people) {
+                val id = person.optInt("id")
+                if (id <= 0) continue
+                for (type in listOf("movie", "tv")) {
+                    runCatching {
+                        add(searchTitles(tmdb(context,
+                            "/discover/$type?include_adult=false&with_people=$id&sort_by=popularity.desc",
+                            interactive = true), type))
+                    }
+                }
+            }
+        }
+        if (keywordQuery.isNotBlank() && candidates.size < 60) {
+            val keywords = runCatching {
+                objects(tmdb(context, "/search/keyword?query=${encode(keywordQuery)}", interactive = true)
+                    .optJSONArray("results")).take(6)
+            }.getOrDefault(emptyList())
+            val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
+            if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
+                runCatching {
+                    add(searchTitles(tmdb(context,
+                        "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}&sort_by=popularity.desc",
+                        interactive = true), type))
+                }
+            }
+        }
+        val pool = candidates.values.filter { year.isBlank() || it.year == year }.ifEmpty { candidates.values.toList() }
+        if (pool.isEmpty()) return null
+        val rows = JSONArray()
+        pool.take(60).forEach { t ->
+            rows.put(JSONObject().put("id", t.id).put("type", if (t.tv) "tv" else "movie")
+                .put("title", t.name).put("year", t.year).put("overview", t.overview.take(320)))
+        }
+        val ranked = postJson("$endpoint/search", JSONObject()
+            .put("action", "rank").put("query", query).put("candidates", rows), token)
+            .optJSONArray("ranked") ?: return pool
+        val byId = pool.associateBy { "${it.tv}:${it.id}" }
+        val ordered = mutableListOf<Title>()
+        for (i in 0 until ranked.length()) {
+            val item = ranked.optJSONObject(i) ?: continue
+            val tv = item.optString("type") == "tv"
+            val title = byId["$tv:${item.optInt("id")}"] ?: continue
+            if (ordered.none { it.tv == title.tv && it.id == title.id }) ordered += title
+        }
+        return (ordered + pool.filter { candidate -> ordered.none { it.tv == candidate.tv && it.id == candidate.id } })
+            .take(40)
+    }
+
     fun search(context: Context, query: String): List<Title> {
+        if (Settings.get(context, "llm_endpoint").isNotBlank()) {
+            runCatching { llmSearch(context, query) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
         // "alien 1979" narrows by year; natural-language queries also search
         // people (cast/crew) and TMDB keywords (plot, subject and themes).
         val m = Regex("^(.*?)\\s+\\(?((19|20)\\d\\d)\\)?$").find(query)
