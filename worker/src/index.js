@@ -63,6 +63,30 @@ async function complete(env, system, user, maxTokens) {
   throw lastError || new Error("No configured model provider succeeded");
 }
 
+async function cachedModel(action, query, candidates, ttlSeconds, work) {
+  const cache = globalThis.caches?.default;
+  let keyRequest;
+  if (cache) {
+    try {
+      const raw = JSON.stringify({ action, query, candidates: candidates || [] });
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+      const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      keyRequest = new Request(`https://mediahub-ai-cache.invalid/${hash}`);
+      const hit = await cache.match(keyRequest);
+      if (hit) return await hit.json();
+    } catch { keyRequest = null; }
+  }
+  const result = await work();
+  if (cache && keyRequest) {
+    try {
+      await cache.put(keyRequest, new Response(JSON.stringify(result), {
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
+      }));
+    } catch { /* Cache is an optimization; never fail a search because of it. */ }
+  }
+  return result;
+}
+
 async function handle(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return reply({ error: "POST required" }, 405);
@@ -80,9 +104,9 @@ async function handle(request, env) {
 
   try {
     if (action === "interpret") {
-      const result = await complete(env,
+      const result = await cachedModel("interpret", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into TMDB search terms. Return JSON only with keys titleQuery, personQuery, keywordQuery, year, mediaType. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. keywordQuery should be a concise plot/theme/subject phrase, not generic filler. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person.",
-        query, 500);
+        query, 500));
       return reply({
         titleQuery: typeof result.titleQuery === "string" ? result.titleQuery.slice(0, 120) : "",
         personQuery: typeof result.personQuery === "string" ? result.personQuery.slice(0, 100) : "",
@@ -104,9 +128,9 @@ async function handle(request, env) {
         overview: String(item.overview || "").slice(0, 320),
       })).filter(item => Number.isInteger(item.id) && item.id > 0);
       const allowed = new Set(candidates.map(item => `${item.type}:${item.id}`));
-      const result = await complete(env,
+      const result = await cachedModel("rank", query, candidates, 3600, () => complete(env,
         "Rank the supplied real TMDB candidates for relevance to the user's discovery request. Return JSON only: {\"ranked\":[{\"id\":number,\"type\":\"movie\"|\"tv\"}]}. Only use IDs and types present in the candidate list. Do not invent titles, IDs, facts, or candidates. Put the strongest semantic matches first. Prefer relevance to plot, mood, themes, and stated constraints over popularity.",
-        JSON.stringify({ query, candidates }), 2200);
+        JSON.stringify({ query, candidates }), 2200));
       const ranked = Array.isArray(result.ranked) ? result.ranked : [];
       const seen = new Set();
       const safe = ranked.map(item => ({
