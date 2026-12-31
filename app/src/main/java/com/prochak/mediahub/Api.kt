@@ -423,6 +423,32 @@ object Api {
                 }
             }
         }
+        // Semantic plot retrieval searches indexed TMDB overviews, not only TMDB tags.
+        // It is optional: an unpopulated/missing Vectorize index must not break normal search.
+        val semantic = runCatching {
+            postJson("$endpoint/search", JSONObject()
+                .put("action", "semantic")
+                .put("query", query)
+                .put("originalLanguage", languageConstraint ?: "")
+                .put("limit", 60), token)
+        }.getOrNull()
+        objects(semantic?.optJSONArray("results")).forEach { item ->
+            val id = item.optInt("id")
+            val type = item.optString("type")
+            if (id > 0 && (type == "movie" || type == "tv")) {
+                add(listOf(Title(
+                    id = id,
+                    tv = type == "tv",
+                    name = item.optString("title"),
+                    year = item.optString("year"),
+                    rating = item.optDouble("rating", 0.0),
+                    poster = item.optString("posterPath").ifEmpty { null },
+                    language = item.optString("language").ifEmpty { "en" },
+                    backdrop = item.optString("backdropPath").ifEmpty { null },
+                    overview = item.optString("overview"),
+                )))
+            }
+        }
         val pool = candidates.values.filter { year.isBlank() || it.year == year }
         if (pool.isEmpty()) return null
         val rows = JSONArray()
