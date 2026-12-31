@@ -351,39 +351,38 @@ object Api {
         }
     }
 
-    /** Detect explicit original-language constraints even when the AI interpreter is unavailable. */
-    private fun requestedLanguage(query: String): String? {
+    /** Detect TMDB original-language constraints without relying on the AI service. */
+    internal fun requestedLanguage(query: String): String? {
+        val normalized = query.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        if (normalized.isEmpty()) return null
         val aliases = linkedMapOf(
             "mandarin" to "zh", "cantonese" to "zh", "chinese" to "zh",
-            "portuguese" to "pt", "spanish" to "es", "english" to "en",
-            "french" to "fr", "german" to "de", "italian" to "it",
-            "japanese" to "ja", "korean" to "ko", "russian" to "ru",
-            "arabic" to "ar", "turkish" to "tr", "persian" to "fa", "farsi" to "fa",
-            "indonesian" to "id", "malay" to "ms", "vietnamese" to "vi",
-            "filipino" to "tl", "tagalog" to "tl", "polish" to "pl",
-            "dutch" to "nl", "swedish" to "sv", "danish" to "da",
-            "norwegian" to "no", "finnish" to "fi", "greek" to "el",
-            "hebrew" to "he", "czech" to "cs", "hungarian" to "hu",
-            "romanian" to "ro", "ukrainian" to "uk", "croatian" to "hr",
-            "serbian" to "sr", "slovak" to "sk", "bulgarian" to "bg",
-            "icelandic" to "is", "estonian" to "et", "latvian" to "lv",
-            "lithuanian" to "lt", "swahili" to "sw", "afrikaans" to "af",
-            "azerbaijani" to "az", "georgian" to "ka", "armenian" to "hy",
-            "khmer" to "km", "burmese" to "my", "thai" to "th",
-            "assamese" to "as", "odia" to "or", "oriya" to "or",
-            "gujarati" to "gu", "marathi" to "mr", "punjabi" to "pa",
-            "urdu" to "ur", "bengali" to "bn", "bangla" to "bn",
-            "tamil" to "ta", "telugu" to "te", "malayalam" to "ml",
-            "kannada" to "kn", "hindi" to "hi", "bollywood" to "hi",
-            "kollywood" to "ta", "tollywood" to "te", "mollywood" to "ml",
-            "sandalwood" to "kn"
+            "farsi" to "fa", "persian" to "fa", "tagalog" to "tl", "filipino" to "tl",
+            "bangla" to "bn", "bangladeshi" to "bn", "oriya" to "or",
+            "bollywood" to "hi", "kollywood" to "ta", "tollywood" to "te",
+            "mollywood" to "ml", "sandalwood" to "kn", "japanese" to "ja",
+            "korean" to "ko", "hindi" to "hi", "english" to "en"
         )
-        val normalized = query.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-        if (!Regex("\\b(movie|movies|film|films|cinema|drama|dramas|show|shows|series|anime|language|in|from|only)\\b")
-                .containsMatchIn(normalized)) return null
-        return aliases.entries.sortedByDescending { it.key.length }.firstNotNullOfOrNull { (name, code) ->
-            if (Regex("\\b" + Regex.escape(name) + "\\b").containsMatchIn(normalized)) code else null
+        val languages = linkedMapOf<String, String>()
+        java.util.Locale.getISOLanguages().forEach { code ->
+            val name = java.util.Locale(code).getDisplayLanguage(java.util.Locale.ENGLISH)
+                .lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            if (name.isNotEmpty() && name != code) languages[name] = code
         }
+        languages.putAll(aliases)
+        val languageName = languages.keys.sortedByDescending { it.length }.firstOrNull { name ->
+            normalized.split(' ').windowed(name.split(' ').size).any { it.joinToString(" ") == name }
+        } ?: return null
+        val markers = setOf(
+            "movie", "movies", "film", "films", "cinema", "drama", "dramas", "show", "shows",
+            "series", "anime", "language", "thriller", "thrillers", "comedy", "comedies",
+            "horror", "romance", "action", "documentary", "documentaries", "crime", "mystery",
+            "war", "animation", "adventure", "fantasy", "western", "biography", "history",
+            "family", "musical", "in", "from", "only", "language"
+        )
+        val words = normalized.split(' ').toSet()
+        if (words.none { it in markers } && languageName != "bollywood") return null
+        return languages[languageName]
     }
 
     /** Whether the search asked for a language that these results couldn't be held to. */
@@ -416,14 +415,16 @@ object Api {
         val interpretedLanguage = plan.optString("originalLanguage").lowercase()
             .takeIf { Regex("^[a-z]{2}$").matches(it) }
         val languageConstraint = requestedLanguage(query) ?: interpretedLanguage
+        val mediaType = plan.optString("mediaType").takeIf { it == "movie" || it == "tv" }
         val suggested = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
-            // Cinemeta gives no language, so the model's word has to do for those
-            .filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
+            .filter { (mediaType == null || (if (it.tv) "tv" else "movie") == mediaType) &&
+                (languageConstraint == null || (it.id >= 0 && it.language == languageConstraint)) }
         val candidates = linkedMapOf<String, Title>()
         val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
             for (item in items) {
                 if (languageConstraint != null && item.language != languageConstraint) continue
+                if (mediaType != null && (if (item.tv) "tv" else "movie") != mediaType) continue
                 candidates["${item.tv}:${item.id}"] = item
                 if (candidates.size >= 80) break
             }
@@ -431,7 +432,12 @@ object Api {
         val isBollywood = Regex("(?i)\\bbollywood\\b").containsMatchIn(query)
         val languageParams = if (isBollywood) "&with_original_language=hi&with_origin_country=IN"
             else if (languageConstraint != null) "&with_original_language=$languageConstraint" else ""
-        runCatching { add(tmdbSearch(context, titleQuery)) }
+        runCatching {
+            add(tmdbSearch(context, titleQuery).filter {
+                mediaType == null || (if (it.tv) "tv" else "movie") == mediaType
+            })
+        }
+        val discoverTypes = mediaType?.let(::listOf) ?: listOf("movie", "tv")
         if (personQuery.isNotBlank() && candidates.size < 80) {
             val people = runCatching {
                 objects(tmdb(context, "/search/person?include_adult=false&query=${encode(personQuery)}", interactive = true)
@@ -440,7 +446,7 @@ object Api {
             for (person in people) {
                 val id = person.optInt("id")
                 if (id <= 0) continue
-                for (type in listOf("movie", "tv")) {
+                for (type in discoverTypes) {
                     runCatching {
                         add(searchTitles(tmdb(context,
                             "/discover/$type?include_adult=false&with_people=$id$languageParams&sort_by=popularity.desc",
@@ -458,7 +464,7 @@ object Api {
                     .optJSONArray("results")).take(8)
             }.getOrDefault(emptyList())
             val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
-            if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
+            if (ids.isNotEmpty()) for (type in discoverTypes) {
                 if (candidates.size >= 80) break
                 runCatching {
                     add(searchTitles(tmdb(context,
@@ -491,7 +497,8 @@ object Api {
                     backdrop = item.optString("backdropPath").ifEmpty { null },
                     overview = item.optString("overview"),
                 )
-                if (languageConstraint == null || semanticTitle.language == languageConstraint) {
+                if ((languageConstraint == null || semanticTitle.language == languageConstraint) &&
+                    (mediaType == null || type == mediaType)) {
                     semanticCandidates["${semanticTitle.tv}:${semanticTitle.id}"] = semanticTitle
                 }
             }
@@ -570,9 +577,10 @@ object Api {
             if (films.isFailure && shows.isFailure) films.getOrThrow()
             val merged = Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
             // Cinemeta doesn't say what language a title is in, so it can't be filtered by one
-            return merged.filter { year == null || it.year == year }
+            return merged.filter { (year == null || it.year == year) &&
+                (languageConstraint == null || (it.id >= 0 && it.language == languageConstraint)) }
         }
-        val semanticHits = smartSearch(context, query)
+        val semanticHits = smartSearch(context, query, languageConstraint)
         val combined = (titleHits + semanticHits).distinctBy { it.tv to it.id }
         return combined.filter { (year == null || it.year == year) && (languageConstraint == null || it.language == languageConstraint) }
     }
@@ -589,7 +597,8 @@ object Api {
             title(it, type)
         }
 
-    private fun smartSearch(context: Context, query: String): List<Title> {
+    private fun smartSearch(context: Context, query: String, languageConstraint: String? = null): List<Title> {
+        val languageParams = languageConstraint?.let { "&with_original_language=$it" } ?: ""
         val personTerm = Regex("(?i)\\b(?:with|starring|featuring|cast of|actor|actress|directed by|director)\\s+(.+)$")
             .find(query)?.groupValues?.get(1)?.trim()
             ?: query.trim().takeIf { it.split(Regex("\\s+")).size >= 2 }
@@ -608,7 +617,7 @@ object Api {
                     val id = person.optInt("id")
                     if (id <= 0) continue
                     for (type in listOf("movie", "tv")) {
-                        val path = "/discover/$type?include_adult=false&with_people=$id&sort_by=popularity.desc"
+                        val path = "/discover/$type?include_adult=false&with_people=$id$languageParams&sort_by=popularity.desc"
                         runCatching { searchTitles(tmdb(context, path, interactive = true), type) }
                             .getOrNull()?.let(found::addAll)
                     }
@@ -622,7 +631,7 @@ object Api {
                     .optJSONArray("results")).take(5)
                 val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
                 if (ids.isNotEmpty()) for (type in listOf("movie", "tv")) {
-                    val path = "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}&sort_by=popularity.desc"
+                    val path = "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}$languageParams&sort_by=popularity.desc"
                     runCatching {
                         val reply = tmdb(context, path, interactive = true)
                         searchTitles(reply, type)
