@@ -420,7 +420,8 @@ object Api {
                 if (candidates.size >= 80) break
             }
         }
-        val languageParams = if (languageConstraint == "hi") "&with_original_language=hi&with_origin_country=IN"
+        val isBollywood = Regex("(?i)\\bbollywood\\b").containsMatchIn(query)
+        val languageParams = if (isBollywood) "&with_original_language=hi&with_origin_country=IN"
             else if (languageConstraint != null) "&with_original_language=$languageConstraint" else ""
         runCatching { add(tmdbSearch(context, titleQuery)) }
         if (personQuery.isNotBlank() && candidates.size < 80) {
