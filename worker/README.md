@@ -13,9 +13,9 @@ This optional Cloudflare Worker adds natural-language interpretation and semanti
    - Or Groq:
      `wrangler secret put GROQ_API_KEY`
      `wrangler secret put GROQ_MODEL` (use a model currently available to your Groq account)
-3. Optional: protect your endpoint with a shared app token:
+3. Protect your endpoint with a shared app token (required):
    `wrangler secret put APP_TOKEN`
-   If set, enter the same value in MediaHub Settings.
+   Enter the same value under **Settings → Accounts and keys → AI search Worker access token** in MediaHub.
 4. Deploy:
    `wrangler deploy`
 
@@ -33,6 +33,6 @@ OpenRouter's free-model allowance is currently 50 requests/day and 20/minute for
 
 ## Behaviour and privacy
 
-The Worker receives search text and, for ranking, a short list of candidate titles, years and plot summaries. It does not receive TMDB credentials, playback URLs, watch history or account credentials. Keep the endpoint private with `APP_TOKEN` if you do not want it publicly callable.
+The Worker receives search text and, for ranking, a short list of candidate titles, years and plot summaries. It does not receive TMDB credentials, playback URLs, watch history or account credentials. The Worker refuses requests until `APP_TOKEN` is configured and the matching token is entered in the app.
 
 If the Worker is not configured or an AI request fails, MediaHub silently falls back to its existing TMDB/Cinemeta search.
