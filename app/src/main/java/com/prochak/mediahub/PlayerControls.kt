@@ -36,6 +36,7 @@ interface PlayerActions {
     fun xray()
     fun info()
     fun back()
+    fun fullscreen()
     fun visibility(visible: Boolean)
 }
 
@@ -245,6 +246,19 @@ class PlayerControls(context: Context, private val actions: PlayerActions) : Fra
         next = button(R.drawable.ic_next, "Next episode") { actions.nextEpisode() }
         similar = button(R.drawable.ic_similar, "More like this") { actions.similar() }
         button(R.drawable.ic_info, "Video and audio info") { actions.info() }
+        if (!Ui.wide(context)) {
+            val full = Ui.text(context, "⛶", 25f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = Ui.states(Ui.shape(context, Color.WHITE, 24), Ui.shape(context, 0x99242A36.toInt(), 24))
+                contentDescription = "Rotate to landscape fullscreen"
+                isFocusable = true; isClickable = true
+                setOnClickListener { actions.fullscreen() }
+                Ui.lift(this, 1.12f)
+            }
+            buttons.addView(full, LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48)).apply {
+                marginEnd = Ui.dp(context, 10)
+            })
+        }
         bottom.addView(caption.apply { setPadding(Ui.dp(context, 8), Ui.dp(context, 4), 0, 0) })
         bottom.addView(android.widget.HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
