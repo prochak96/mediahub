@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -230,6 +231,7 @@ class PlayerActivity : Activity(), PlayerActions {
             }
         }
         refresh()
+        registerNetworkCallback()
         handler.post(ticker)
         names()
         controls.show()
@@ -239,6 +241,7 @@ class PlayerActivity : Activity(), PlayerActions {
         super.onStop()
         subtitleJob++
         handler.removeCallbacks(ticker)
+        unregisterNetworkCallback()
         // left open, it would still be there over a restarted player
         hideCast()
         remember()
@@ -253,6 +256,38 @@ class PlayerActivity : Activity(), PlayerActions {
         setIntent(intent)
         position = 0
         extras.reset()
+    }
+
+    private fun registerNetworkCallback() {
+        if (Build.VERSION.SDK_INT < 24 || networkCallback != null) return
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                runOnUiThread {
+                    if (connectionPanel.visibility == View.VISIBLE && hasValidatedNetwork()) {
+                        networkRetries = 0
+                        connectionText.text = "Internet restored. Reconnecting…"
+                        retryPlayback()
+                    }
+                }
+            }
+            override fun onLost(network: Network) {
+                runOnUiThread {
+                    connectionPanel.visibility = View.VISIBLE
+                    connectionText.text = "Internet connection lost. Waiting for connection…"
+                    retryButton.visibility = View.GONE
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching { cm.registerDefaultNetworkCallback(callback) }.onFailure { networkCallback = null }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        runCatching { cm.unregisterNetworkCallback(callback) }
+        networkCallback = null
     }
 
     private fun retryPlayback() {
