@@ -161,7 +161,7 @@ class CinemetaTest {
         Settings.set(app, "ai_search", "false")
         Api.fake = { url ->
             when {
-                "/search/multi" in url && "query=matrix" in url -> """{"results":[
+                "/search/multi" in url && ("query=matrix" in url || "query=the+matrix" in url) -> """{"results":[
                     {"id":603,"media_type":"movie","title":"The Matrix","release_date":"1999-03-30","original_language":"en"},
                     {"id":604,"media_type":"movie","title":"The Matrix Reloaded","release_date":"2003-05-15","original_language":"en"},
                     {"id":605,"media_type":"movie","title":"The Matrix Revolutions","release_date":"2003-11-05","original_language":"en"},
