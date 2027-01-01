@@ -153,7 +153,7 @@ object Api {
         // A Cinemeta title has no TMDB number.
         if (Regex("/(movie|tv)/-\\d").containsMatchIn(path)) throw IOException("This needs TMDB")
         if (tmdbDown) throw TmdbUnreachable()
-        val url = "https://api.themoviedb.org/3$path"
+        val url = "https://api.tmdb.org/3$path"
         try {
             return bounded(if (interactive) searchTmdbPool else tmdbPool, 3_500) {
                 val reply = if (key.length == 32) get(url + (if ('?' in url) "&" else "?") + "api_key=$key", timeout = 3_000, connect = 2_500)
