@@ -52,8 +52,48 @@ object Library {
     fun history(context: Context): List<Watched> = read(context, "history").map { watched(it) }
     /** Keep each in-progress episode as its own card, not just the latest episode per show. */
     fun continueWatching(context: Context): List<Watched> = history(context)
-        .filter { (it.started || (it.title.tv && it.finished)) && !isMarkedWatched(context, it.title, it.season, it.episode) }
+        .filter {
+            (it.started || (it.title.tv && it.finished)) &&
+                !isMarkedWatched(context, it.title, it.season, it.episode) &&
+                !isContinueDismissed(context, it.title)
+        }
         .distinctBy { key(it.title, it.season, it.episode) }
+
+    private fun titleKey(t: Title) = "${if (t.tv) "tv" else "movie"}:${t.id}"
+    private fun episodeKey(w: Watched) = "${titleKey(w.title)}:${w.season}:${w.episode}"
+
+    private fun dismissed(context: Context, key: String): Set<String> =
+        prefs(context).getStringSet(key, emptySet())?.toSet() ?: emptySet()
+
+    private fun setDismissed(context: Context, key: String, values: Set<String>) {
+        prefs(context).edit().putStringSet(key, values).apply()
+    }
+
+    /** Hiding a Home card does not remove it from Continue Watching. */
+    fun isHomeDismissed(context: Context, w: Watched): Boolean =
+        episodeKey(w) in dismissed(context, "home_dismissed")
+
+    fun dismissHome(context: Context, w: Watched) {
+        setDismissed(context, "home_dismissed", dismissed(context, "home_dismissed") + episodeKey(w))
+    }
+
+    /** Continue Watching dismissal hides the entire film/show, but preserves its history. */
+    fun isContinueDismissed(context: Context, t: Title): Boolean =
+        titleKey(t) in dismissed(context, "continue_dismissed")
+
+    fun dismissContinue(context: Context, t: Title) {
+        setDismissed(context, "continue_dismissed", dismissed(context, "continue_dismissed") + titleKey(t))
+    }
+
+    /** Starting playback again clears both dismissal levels for that title. */
+    private fun clearDismissals(context: Context, t: Title) {
+        val prefix = titleKey(t)
+        for (key in listOf("home_dismissed", "continue_dismissed")) {
+            setDismissed(context, key, dismissed(context, key).filterNot {
+                it == prefix || it.startsWith("$prefix:")
+            }.toSet())
+        }
+    }
 
     fun progress(context: Context, t: Title, season: Int, episode: Int): Watched? = history(context)
         .firstOrNull { it.title.tv == t.tv && it.title.id == t.id && it.season == season && it.episode == episode }
@@ -94,6 +134,7 @@ object Library {
     fun save(context: Context, w: Watched) {
         val k = key(w.title, w.season, w.episode)
         if (isMarkedWatched(context, w.title, w.season, w.episode)) return
+        clearDismissals(context, w.title)
         val entry = json(w.title).put("season", w.season).put("episode", w.episode)
             .put("episodeName", w.episodeName).put("position", w.position).put("duration", w.duration)
         val rest = read(context, "history").filterNot { watchKey(it) == k }
