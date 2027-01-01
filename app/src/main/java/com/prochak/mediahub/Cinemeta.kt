@@ -85,14 +85,73 @@ object Cinemeta {
         return mixed.sortedBy { if (same(it.name, name)) 0 else 1 }
     }
 
-    private val numberWords = mapOf(
-        "zero" to "0", "one" to "1", "two" to "2", "three" to "3",
-        "four" to "4", "five" to "5", "six" to "6", "seven" to "7",
-        "eight" to "8", "nine" to "9", "ten" to "10", "eleven" to "11",
-        "twelve" to "12", "thirteen" to "13", "fourteen" to "14",
-        "fifteen" to "15", "sixteen" to "16", "seventeen" to "17",
-        "eighteen" to "18", "nineteen" to "19", "twenty" to "20"
+    private val smallNumbers = mapOf(
+        "zero" to 0L, "one" to 1L, "two" to 2L, "three" to 3L,
+        "four" to 4L, "five" to 5L, "six" to 6L, "seven" to 7L,
+        "eight" to 8L, "nine" to 9L, "ten" to 10L, "eleven" to 11L,
+        "twelve" to 12L, "thirteen" to 13L, "fourteen" to 14L,
+        "fifteen" to 15L, "sixteen" to 16L, "seventeen" to 17L,
+        "eighteen" to 18L, "nineteen" to 19L
     )
+    private val tensNumbers = mapOf(
+        "twenty" to 20L, "thirty" to 30L, "forty" to 40L, "fifty" to 50L,
+        "sixty" to 60L, "seventy" to 70L, "eighty" to 80L, "ninety" to 90L
+    )
+    private val numberScales = mapOf("hundred" to 100L, "thousand" to 1_000L,
+        "million" to 1_000_000L, "billion" to 1_000_000_000L)
+
+    /** Convert a contiguous English cardinal-number phrase to its decimal form. */
+    private fun numberValue(words: List<String>): Long? {
+        if (words.isEmpty()) return null
+        var total = 0L
+        var group = 0L
+        var sawNumber = false
+        for (word in words) {
+            when {
+                word == "and" -> Unit
+                smallNumbers.containsKey(word) -> {
+                    group += smallNumbers.getValue(word)
+                    sawNumber = true
+                }
+                tensNumbers.containsKey(word) -> {
+                    group += tensNumbers.getValue(word)
+                    sawNumber = true
+                }
+                word == "hundred" -> {
+                    group = maxOf(1L, group) * 100L
+                    sawNumber = true
+                }
+                word == "thousand" || word == "million" || word == "billion" -> {
+                    group = maxOf(1L, group)
+                    total += group * numberScales.getValue(word)
+                    group = 0L
+                    sawNumber = true
+                }
+                else -> return null
+            }
+        }
+        return if (sawNumber) total + group else null
+    }
+
+    private val numberWords = smallNumbers.keys + tensNumbers.keys + numberScales.keys + "and"
+
+    private fun normalizeNumberWords(words: List<String>): List<String> {
+        val result = mutableListOf<String>()
+        var i = 0
+        while (i < words.size) {
+            if (words[i] !in numberWords || words[i] == "and") {
+                result += words[i++]
+                continue
+            }
+            var end = i + 1
+            while (end < words.size && words[end] in numberWords) end++
+            val phrase = words.subList(i, end)
+            val number = numberValue(phrase)
+            if (number == null) result.addAll(phrase) else result += number.toString()
+            i = end
+        }
+        return result
+    }
 
     /** Canonical title words: articles are optional and number words equal digits. */
     private fun titleWords(value: String): List<String> =
@@ -100,7 +159,7 @@ object Cinemeta {
             .replace("&", " and ")
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.isNotBlank() }
-            .map { numberWords[it] ?: it }
+            .let(::normalizeNumberWords)
             .dropWhile { it in setOf("a", "an", "the") }
 
     fun same(a: String, b: String): Boolean = titleWords(a) == titleWords(b)
