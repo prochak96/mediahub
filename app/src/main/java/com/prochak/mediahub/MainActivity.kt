@@ -186,7 +186,6 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, 0, if (wide) 1.1f else 1f).apply { topMargin = Ui.dp(this@MainActivity, 8) })
 
         continuePage = Ui.column(this).apply {
-            visibility = View.GONE
             setPadding(side, Ui.dp(this@MainActivity, 18), side, Ui.dp(this@MainActivity, 28))
         }
         val continueScroll = ScrollView(this).apply {
@@ -196,7 +195,6 @@ class MainActivity : Activity() {
         }
         contentArea.addView(continueScroll, FrameLayout.LayoutParams(-1, -1))
         myListPage = Ui.column(this).apply {
-            visibility = View.GONE
             setPadding(side, Ui.dp(this@MainActivity, 18), side, Ui.dp(this@MainActivity, 28))
         }
         val myListScroll = ScrollView(this).apply {
