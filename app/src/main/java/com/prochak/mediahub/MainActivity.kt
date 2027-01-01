@@ -55,7 +55,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val side = Ui.side(this)
         val wide = Ui.wide(this)
-        val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Ui.BG)
+            isFocusableInTouchMode = true
+        }
         picture = Ui.backdrop(this, root)
         // Keep the backdrop atmospheric; it is deliberately independent of the focused title.
 
@@ -269,6 +272,8 @@ class MainActivity : Activity() {
             hideRecent()
             return
         }
+        // Preserve focus while the TV remote moves through the dropdown rows.
+        if (recent.visibility == View.VISIBLE && recent.hasFocus()) return
         recent.removeAllViews()
         val heading = Ui.line(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -347,6 +352,8 @@ class MainActivity : Activity() {
         return false
     }
 
+    private fun rootView(): View? = window.decorView.findViewById(android.R.id.content)
+
     private fun insideBounds(view: View, x: Float, y: Float): Boolean {
         val location = IntArray(2)
         view.getLocationOnScreen(location)
@@ -359,7 +366,11 @@ class MainActivity : Activity() {
             ::input.isInitialized && ::recent.isInitialized &&
             !insideBounds(input, event.rawX, event.rawY) &&
             !insideBounds(recent, event.rawX, event.rawY)
-        ) hideRecent()
+        ) {
+            hideRecent()
+            input.clearFocus()
+            rootView()?.requestFocus()
+        }
         return super.dispatchTouchEvent(event)
     }
 
