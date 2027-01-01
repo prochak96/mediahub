@@ -61,10 +61,16 @@ class MainActivity : Activity() {
         page.clipChildren = true
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
 
+        // The search field owns its history dropdown, so suggestions float over
+        // the page instead of pushing the home content down.
+        val barContainer = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         val bar = Ui.line(this)
         bar.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 4))
         if (wide) bar.addView(Ui.space(this, Ui.text(this, "MediaHub", 20f, Ui.ACCENT, bold = true), end = 24))
-        input = Ui.field(this, "Search titles, plot, themes or cast", InputType.TYPE_CLASS_TEXT).apply {
+        input = Ui.field(this, "Search titles, plot, themes, cast or paste a link", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
             id = 1 // keeps the text when the screen rotates
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setSingleLine()
@@ -74,34 +80,42 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10))
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        fun tool(icon: Int, label: String, screen: Class<*>) {
-            val button = ImageView(this).apply {
-                setImageResource(icon)
-                setColorFilter(Ui.TEXT)
-                contentDescription = label
-                tooltipText = label
-                background = Ui.states(
-                    Ui.shape(this@MainActivity, Ui.SURFACE_2, 22, Ui.ACCENT),
-                    Ui.shape(this@MainActivity, Ui.SURFACE, 22),
-                )
-                val pad = Ui.dp(this@MainActivity, 10)
-                setPadding(pad, pad, pad, pad)
-                isFocusable = true
-                isClickable = true
-                setOnClickListener { startActivity(Intent(this@MainActivity, screen)) }
-                Ui.lift(this, 1.12f)
-            }
-            bar.addView(button, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply {
-                marginStart = Ui.dp(this@MainActivity, 10)
-            })
+        val settingsButton = ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            setColorFilter(Ui.TEXT)
+            contentDescription = "Settings"
+            tooltipText = "Settings"
+            background = Ui.states(
+                Ui.shape(this@MainActivity, Ui.SURFACE_2, 22, Ui.ACCENT),
+                Ui.shape(this@MainActivity, Ui.SURFACE, 22),
+            )
+            val pad = Ui.dp(this@MainActivity, 10)
+            setPadding(pad, pad, pad, pad)
+            isFocusable = true
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+            Ui.lift(this, 1.12f)
         }
-        tool(R.drawable.ic_link, "Open link", LinkActivity::class.java)
-        tool(R.drawable.ic_settings, "Settings", SettingsActivity::class.java)
-        page.addView(bar)
+        bar.addView(settingsButton, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply {
+            marginStart = Ui.dp(this@MainActivity, 10)
+        })
+        barContainer.addView(bar, FrameLayout.LayoutParams(-1, -2))
 
-        recent = Ui.column(this)
-        recent.visibility = View.GONE
-        page.addView(recent)
+        recent = Ui.column(this).apply {
+            visibility = View.GONE
+            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 10),
+                Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 10))
+            background = Ui.shape(this@MainActivity, 0xE61A202B.toInt(), 18, 0x553EA6FF)
+            elevation = Ui.dp(this@MainActivity, 18).toFloat()
+            clipToOutline = true
+            isFocusable = false
+        }
+        barContainer.addView(recent, FrameLayout.LayoutParams(-1, -2).apply {
+            topMargin = Ui.dp(this@MainActivity, 62)
+            marginStart = side
+            marginEnd = side
+        })
+        page.addView(barContainer)
 
         home = Ui.column(this)
         home.clipChildren = true
@@ -161,9 +175,7 @@ class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
         })
         input.setOnEditorActionListener { _, _, _ ->
-            Settings.addSearch(this, query)
-            handler.removeCallbacksAndMessages(null)
-            search(query)
+            submitSearch()
             false // lets the keyboard close
         }
         root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> showRecent() }
@@ -183,25 +195,83 @@ class MainActivity : Activity() {
 
     private val query: String get() = input.text.toString().trim()
 
-    /** Recent searches, offered while the empty box has the focus. */
+    /** Search history is shown as a floating, filterable dropdown below the field. */
     private fun showRecent() {
-        val list = Settings.recentSearches(this)
-        val wanted = query.isEmpty() && list.isNotEmpty() && (input.hasFocus() || recent.hasFocus())
-        if (wanted == (recent.visibility == View.VISIBLE)) return
-        if (wanted) {
-            recent.removeAllViews()
-            val row = Ui.strip(this, recent)
-            row.setPadding(Ui.side(this), Ui.dp(this, 6), Ui.side(this), Ui.dp(this, 6))
-            for (words in list) {
-                val chip = Ui.pill(this, words) {
+        val words = query
+        val list = Settings.recentSearches(this).filter {
+            words.isEmpty() || it.contains(words, ignoreCase = true)
+        }
+        val wanted = list.isNotEmpty() && (input.hasFocus() || recent.hasFocus())
+        if (!wanted) {
+            if (recent.visibility == View.VISIBLE) recent.visibility = View.GONE
+            return
+        }
+        recent.removeAllViews()
+        val heading = Ui.line(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 2),
+                Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 8))
+        }
+        heading.addView(Ui.text(this, "RECENT SEARCHES", 10f, Ui.DIM, bold = true),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(Ui.text(this, "HISTORY", 10f, 0xFF71839C.toInt(), bold = true))
+        recent.addView(heading)
+        list.forEachIndexed { index, words ->
+            val item = Ui.line(this).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isClickable = true
+                background = Ui.states(
+                    Ui.shape(this@MainActivity, 0xCCFFFFFF.toInt(), 11),
+                    Ui.shape(this@MainActivity, 0x223EA6FF, 11),
+                )
+                setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 11),
+                    Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 11))
+                setOnClickListener {
                     input.requestFocus()
                     input.setText(words)
                     input.setSelection(words.length)
                 }
-                row.addView(Ui.space(this, chip, end = 10))
+                Ui.lift(this, 1.015f)
             }
+            item.addView(Ui.text(this, "↻", 18f, Ui.DIM, bold = true))
+            item.addView(Ui.text(this, words, 14f, Ui.TEXT, lines = 1).apply {
+                setPadding(Ui.dp(this@MainActivity, 12), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            item.addView(Ui.text(this, "›", 22f, Ui.DIM))
+            recent.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
+                if (index > 0) topMargin = Ui.dp(this@MainActivity, 3)
+            })
         }
-        recent.visibility = if (wanted) View.VISIBLE else View.GONE
+        if (recent.visibility != View.VISIBLE) {
+            recent.alpha = 0f
+            recent.translationY = Ui.dp(this, -5).toFloat()
+            recent.visibility = View.VISIBLE
+            recent.animate().alpha(1f).translationY(0f).setDuration(140).start()
+        }
+    }
+
+    private fun looksLikeLink(value: String): Boolean =
+        value.startsWith("http://", true) || value.startsWith("https://", true)
+
+    private fun submitSearch() {
+        val words = query
+        if (words.isEmpty()) return
+        handler.removeCallbacksAndMessages(null)
+        if (looksLikeLink(words)) {
+            val uri = android.net.Uri.parse(words)
+            if ((uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && !uri.host.isNullOrBlank()) {
+                RecentLinks.add(this, words)
+                recent.visibility = View.GONE
+                startActivity(Intent(this, PlayerActivity::class.java).setData(uri))
+            } else {
+                note("Enter a valid HTTP or HTTPS stream link.")
+            }
+            return
+        }
+        Settings.addSearch(this, words)
+        recent.visibility = View.GONE
+        search(words)
     }
 
     private fun searching(on: Boolean) {
@@ -223,6 +293,11 @@ class MainActivity : Activity() {
         if (words.isEmpty()) {
             searching(false)
             results.removeAllViews()
+            return
+        }
+        if (looksLikeLink(words)) {
+            searching(true)
+            note("Press Enter to play this link.")
             return
         }
         searching(true)
