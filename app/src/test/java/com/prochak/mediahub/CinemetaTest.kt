@@ -157,6 +157,35 @@ class CinemetaTest {
         Settings.set(app, "llm_endpoint", "")
     }
 
+    @Test fun titleSearchIgnoresOptionalArticlesAndMatchesNumberWordsAndSequels() {
+        Settings.set(app, "ai_search", "false")
+        Api.fake = { url ->
+            when {
+                "/search/multi" in url && "query=matrix" in url -> """{"results":[
+                    {"id":603,"media_type":"movie","title":"The Matrix","release_date":"1999-03-30","original_language":"en"},
+                    {"id":604,"media_type":"movie","title":"The Matrix Reloaded","release_date":"2003-05-15","original_language":"en"},
+                    {"id":605,"media_type":"movie","title":"The Matrix Revolutions","release_date":"2003-11-05","original_language":"en"},
+                    {"id":624860,"media_type":"movie","title":"The Matrix Resurrections","release_date":"2021-12-22","original_language":"en"}]}"""
+                "/search/multi" in url && "query=seven" in url -> """{"results":[
+                    {"id":110,"media_type":"movie","title":"Seven","release_date":"1995-09-22","original_language":"en"}]}"""
+                "/search/multi" in url && "query=7" in url -> """{"results":[
+                    {"id":110,"media_type":"movie","title":"Seven","release_date":"1995-09-22","original_language":"en"}]}"""
+                else -> reply(url)
+            }
+        }
+        assertEquals(
+            listOf("The Matrix", "The Matrix Reloaded", "The Matrix Revolutions", "The Matrix Resurrections"),
+            Api.search(app, "matrix").map { it.name }
+        )
+        assertEquals("The Matrix", Api.search(app, "the matrix").first().name)
+        assertEquals(listOf("Seven"), Api.search(app, "7").map { it.name })
+        assertEquals(listOf("Seven"), Api.search(app, "seven").map { it.name })
+        assertTrue(Cinemeta.same("The Matrix", "Matrix"))
+        assertTrue(Cinemeta.same("Seven Samurai", "7 Samurai"))
+        assertTrue(Cinemeta.same("A Beautiful Mind", "Beautiful Mind"))
+        assertTrue(Cinemeta.same("An Education", "Education"))
+    }
+
     @Test fun seasonsAndEpisodesComeFromCinemeta() {
         assertEquals(listOf(1, 0), Api.seasons(app, -5).map { it.number })
         val episodes = Api.episodes(app, -5, 1)
