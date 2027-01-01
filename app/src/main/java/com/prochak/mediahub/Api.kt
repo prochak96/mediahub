@@ -605,7 +605,7 @@ object Api {
         }
 
         val directMatches = titleHits.filter {
-            Cinemeta.same(it.name, name) &&
+            Cinemeta.matchesSearch(it.name, name) &&
                 (year == null || it.year == year) &&
                 (languageConstraint == null || it.id < 0 || it.language == languageConstraint)
         }
