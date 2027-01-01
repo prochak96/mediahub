@@ -560,10 +560,12 @@ object Api {
                     catalog(context, "/catalog/$type/top/search=${encode(name)}.json", tv, interactive = true)
                 }
             }.getOrDefault(emptyList())
-            found.firstOrNull { t ->
-                t.tv == tv && Cinemeta.same(t.name, name) &&
-                    (year == null || t.year.toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } == true)
-            }
+            fun fits(t: Title) = t.tv == tv &&
+                (year == null || t.year.toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } == true)
+            // TMDB often files a film under its English name ("Like Stars on Earth" for
+            // Taare Zameen Par), so failing an exact match, its best hit from that year will do.
+            found.firstOrNull { fits(it) && Cinemeta.same(it.name, name) }
+                ?: found.firstOrNull { year != null && it.id > 0 && fits(it) }
         }
 
     fun search(context: Context, query: String): List<Title> {
