@@ -66,6 +66,7 @@ class MainActivity : Activity() {
         val barContainer = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
+            elevation = Ui.dp(this@MainActivity, 20).toFloat()
         }
         val bar = Ui.line(this)
         bar.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 4))
