@@ -3,6 +3,12 @@ package com.prochak.mediahub
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
@@ -22,6 +28,10 @@ class StreamsActivity : Activity() {
     private var mustWait = false
     /** Temporary per-screen override; keep the release verdict so links can be hidden again. */
     private var showAnyway = false
+    private var pendingDownload: Stream? = null
+    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val downloadRequest = 731
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -226,6 +236,10 @@ class StreamsActivity : Activity() {
         Ui.chips(this, badges, s.label.split("·", "•").map { it.trim() })
         top.addView(badges, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(Ui.text(this, s.size, 14f, bold = true))
+        val save = Ui.pill(this, "↓ Save", selected = true) { chooseDownloadLocation(s) }
+        top.addView(save, LinearLayout.LayoutParams(-2, -2).apply {
+            marginStart = Ui.dp(this@StreamsActivity, 10)
+        })
         row.addView(top)
         row.addView(Ui.space(this, Ui.text(this, s.file, 12f, Ui.DIM, lines = 2), top = 8))
         row.isFocusable = true
@@ -234,6 +248,64 @@ class StreamsActivity : Activity() {
         Ui.lift(row, 1.02f)
         row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@StreamsActivity, 8) }
         return row
+    }
+
+    private fun chooseDownloadLocation(stream: Stream) {
+        pendingDownload = stream
+        val name = stream.file.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .ifBlank { "MediaHub-download.mkv" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+            putExtra(Intent.EXTRA_TITLE, name)
+        }
+        startActivityForResult(intent, downloadRequest)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != downloadRequest) return
+        val stream = pendingDownload
+        pendingDownload = null
+        val destination = data?.data
+        if (resultCode != RESULT_OK || destination == null || stream == null) return
+        Toast.makeText(this, "Download started", Toast.LENGTH_SHORT).show()
+        downloadExecutor.execute {
+            val result = runCatching {
+                val connection = (URL(stream.url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 90_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "MediaHub/1.0")
+                }
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        throw java.io.IOException("Server returned HTTP " + connection.responseCode)
+                    }
+                    val output = contentResolver.openOutputStream(destination, "w")
+                        ?: throw java.io.IOException("Couldn't open the selected file")
+                    connection.inputStream.use { input ->
+                        output.use { target -> input.copyTo(target, 1024 * 1024) }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed) {
+                    val message = if (result.isSuccess) "Download complete"
+                        else "Download failed: " + (result.exceptionOrNull()?.message ?: "network error")
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        downloadExecutor.shutdown()
+        super.onDestroy()
     }
 
     private fun play(stream: Stream) {
