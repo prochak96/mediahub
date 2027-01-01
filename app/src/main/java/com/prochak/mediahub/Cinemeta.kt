@@ -106,9 +106,12 @@ object Cinemeta {
         var total = 0L
         var group = 0L
         var sawNumber = false
-        for (word in words) {
+        for (index in words.indices) {
+            val word = words[index]
             when {
-                word == "and" -> Unit
+                word == "and" -> {
+                    if (index == 0 || words[index - 1] !in setOf("hundred", "thousand", "million", "billion") || index == words.lastIndex) return null
+                }
                 smallNumbers.containsKey(word) -> {
                     group += smallNumbers.getValue(word)
                     sawNumber = true
