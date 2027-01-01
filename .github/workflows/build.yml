@@ -22,7 +22,31 @@ jobs:
           gradle-version: 8.14.3
       - name: Check AI Worker syntax
         run: node --check worker/src/index.js
+      # Robolectric downloads its Android jar from Maven while the tests run, outside
+      # Gradle's cache. Keep it so a failed download can't break later builds.
+      - name: Restore Robolectric jars
+        id: robolectric
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk34-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: robolectric-sdk34-
       - run: gradle testDebugUnitTest assembleDebug --stacktrace
+      # saved even when a test fails, but only if the jar really arrived
+      - name: Check for the Robolectric jar
+        id: jar
+        if: always()
+        run: |
+          if compgen -G "$HOME/.m2/repository/org/robolectric/android-all-instrumented/*/*.jar" >/dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save Robolectric jars
+        if: always() && steps.jar.outputs.found == 'true' && steps.robolectric.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric.outputs.cache-primary-key }}
       # pictures of each screen, for checking the layout: kept on their own branch
       - name: Publish screenshots
         if: always()
