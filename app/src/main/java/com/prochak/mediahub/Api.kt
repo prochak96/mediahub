@@ -589,10 +589,12 @@ object Api {
         val year = m?.groupValues?.get(2)
 
         // Always try ordinary title search first. Exact matches must not wait for AI.
+        var tmdbSearchSucceeded = true
         val titleHits = try {
             tmdbSearch(context, name)
         } catch (e: IOException) {
             if (Thread.currentThread().isInterrupted) throw e
+            tmdbSearchSucceeded = false
             fun of(type: String) = runCatching {
                 catalog(context, "/catalog/$type/top/search=${encode(name)}.json", type == "series", interactive = true)
             }
@@ -607,7 +609,9 @@ object Api {
                 (year == null || it.year == year) &&
                 (languageConstraint == null || it.id < 0 || it.language == languageConstraint)
         }
-        if (directMatches.isNotEmpty()) return directMatches
+        // When TMDB is healthy, an exact title can return immediately. If TMDB is
+        // unavailable, keep the full Cinemeta fallback list (including related hits).
+        if (tmdbSearchSucceeded && directMatches.isNotEmpty()) return directMatches
 
         // Natural-language queries still use AI interpretation when configured.
         if (llmAvailable) {
