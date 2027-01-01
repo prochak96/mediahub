@@ -85,8 +85,31 @@ object Cinemeta {
         return mixed.sortedBy { if (same(it.name, name)) 0 else 1 }
     }
 
-    fun same(a: String, b: String): Boolean {
-        fun plain(s: String) = s.lowercase().replace("&", "and").filter { it.isLetterOrDigit() }
-        return plain(a) == plain(b)
+    private val numberWords = mapOf(
+        "zero" to "0", "one" to "1", "two" to "2", "three" to "3",
+        "four" to "4", "five" to "5", "six" to "6", "seven" to "7",
+        "eight" to "8", "nine" to "9", "ten" to "10", "eleven" to "11",
+        "twelve" to "12", "thirteen" to "13", "fourteen" to "14",
+        "fifteen" to "15", "sixteen" to "16", "seventeen" to "17",
+        "eighteen" to "18", "nineteen" to "19", "twenty" to "20"
+    )
+
+    /** Canonical title words: articles are optional and number words equal digits. */
+    private fun titleWords(value: String): List<String> =
+        value.lowercase()
+            .replace("&", " and ")
+            .split(Regex("[^\\\\p{L}\\\\p{N}]+"))
+            .filter { it.isNotBlank() }
+            .map { numberWords[it] ?: it }
+            .dropWhile { it in setOf("a", "an", "the") }
+
+    fun same(a: String, b: String): Boolean = titleWords(a) == titleWords(b)
+
+    /** Exact title or a sequel in the same named franchise (e.g. Matrix Reloaded). */
+    fun matchesSearch(title: String, query: String): Boolean {
+        val wanted = titleWords(query)
+        val candidate = titleWords(title)
+        return wanted.isNotEmpty() && candidate.size >= wanted.size &&
+            candidate.take(wanted.size) == wanted
     }
 }
