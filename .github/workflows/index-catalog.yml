@@ -77,20 +77,22 @@ jobs:
           else
             TYPES=("$TYPE")
           fi
+          if [[ "$INDEX_TARGET" == "multilingual" ]]; then
+            ACTION="index-multilingual"
+          else
+            ACTION="index"
+          fi
           for type in "${TYPES[@]}"; do
             for page in $(seq "$START_PAGE" "$END_PAGE"); do
-              echo "Indexing $type page $page"
-              ACTION="index"
-              if [[ "$INDEX_TARGET" == "multilingual" ]]; then ACTION="index-multilingual"; fi
+              echo "Indexing $INDEX_TARGET $type page $page"
               attempt=1
               while true; do
                 response_file=$(mktemp)
-                if http_code=$(curl --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 \
-                  --output "$response_file" --write-out "%{http_code}" \
+                if http_code=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
                   -X POST "$WORKER_URL/search" \
                   -H "Authorization: Bearer $INDEX_TOKEN" \
                   -H "Content-Type: application/json" \
-                  --data "{\"action\":\"index$([[ "$INDEX_TARGET" == "multilingual" ]] && echo "-multilingual")\",\"type\":\"$type\",\"page\":$page}"); then
+                  --data "{\"action\":\"$ACTION\",\"type\":\"$type\",\"page\":$page}"); then
                   :
                 else
                   http_code="000"
@@ -101,12 +103,22 @@ jobs:
                   echo "$body"
                   break
                 fi
+                if [[ "$body" == *"AI_NEURON_LIMIT"* || "$body" == *"daily free allocation"* ]]; then
+                  echo "::warning::Cloudflare's daily Workers AI neuron allowance is exhausted. Stopping cleanly; rerun this range after the daily reset. Completed pages are safe to skip."
+                  exit 0
+                fi
                 echo "HTTP $http_code on $type page $page (attempt $attempt): $body"
-                if (( attempt >= 8 )); then
-                  echo "Giving up. Re-run from page $page; existing vectors will be skipped."
+                if [[ "$http_code" =~ ^4 && "$http_code" != "429" ]]; then
+                  echo "Non-retryable client error."
                   exit 1
                 fi
-                sleep $(( attempt * 5 ))
+                if (( attempt >= 10 )); then
+                  echo "Giving up at $type page $page. Rerun from this page; existing vectors will be skipped."
+                  exit 1
+                fi
+                delay=$(( attempt * 10 ))
+                if (( delay > 90 )); then delay=90; fi
+                sleep "$delay"
                 attempt=$(( attempt + 1 ))
               done
             done
