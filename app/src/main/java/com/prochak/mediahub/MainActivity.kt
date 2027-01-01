@@ -236,7 +236,12 @@ class MainActivity : Activity() {
             submitSearch()
             false // lets the keyboard close
         }
-        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> showRecent() }
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+            root.post {
+                if (isInside(newFocus, input) || isInside(newFocus, recent)) showRecent()
+                else hideRecent()
+            }
+        }
         // on a touch screen the box must not open the keyboard by itself
         if (television) {
             // An empty/blocked catalogue must never leave the remote without a target.
@@ -261,7 +266,7 @@ class MainActivity : Activity() {
         }
         val wanted = list.isNotEmpty() && (input.hasFocus() || recent.hasFocus())
         if (!wanted) {
-            if (recent.visibility == View.VISIBLE) recent.visibility = View.GONE
+            hideRecent()
             return
         }
         recent.removeAllViews()
@@ -272,7 +277,17 @@ class MainActivity : Activity() {
         }
         heading.addView(Ui.text(this, "RECENT SEARCHES", 10f, Ui.DIM, bold = true),
             LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(Ui.text(this, "HISTORY", 10f, 0xFF71839C.toInt(), bold = true))
+        heading.addView(Ui.text(this, "Clear history", 10f, Ui.ACCENT, bold = true).apply {
+            isFocusable = true
+            isClickable = true
+            contentDescription = "Clear all recent searches"
+            setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 5),
+                Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5))
+            setOnClickListener {
+                Settings.clearSearches(this@MainActivity)
+                hideRecent()
+            }
+        })
         recent.addView(heading)
         list.forEachIndexed { index, words ->
             val item = Ui.line(this).apply {
@@ -296,7 +311,16 @@ class MainActivity : Activity() {
             item.addView(Ui.text(this, words, 14f, Ui.TEXT, lines = 1).apply {
                 setPadding(Ui.dp(this@MainActivity, 12), 0, 0, 0)
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            item.addView(Ui.text(this, "›", 22f, Ui.DIM))
+            item.addView(Ui.text(this, "×", 18f, Ui.DIM, bold = true).apply {
+                isFocusable = true
+                isClickable = true
+                contentDescription = "Remove $words from recent searches"
+                setPadding(Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 3), 0)
+                setOnClickListener {
+                    Settings.removeSearch(this@MainActivity, words)
+                    showRecent()
+                }
+            })
             recent.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
                 if (index > 0) topMargin = Ui.dp(this@MainActivity, 3)
             })
@@ -307,6 +331,36 @@ class MainActivity : Activity() {
             recent.visibility = View.VISIBLE
             recent.animate().alpha(1f).translationY(0f).setDuration(140).start()
         }
+    }
+
+    private fun hideRecent() {
+        recent.animate().cancel()
+        recent.visibility = View.GONE
+    }
+
+    private fun isInside(view: View?, ancestor: View): Boolean {
+        var current = view
+        while (current != null) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun insideBounds(view: View, x: Float, y: Float): Boolean {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        return x >= location[0] && x <= location[0] + view.width &&
+            y >= location[1] && y <= location[1] + view.height
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.action == android.view.MotionEvent.ACTION_DOWN &&
+            ::input.isInitialized && ::recent.isInitialized &&
+            !insideBounds(input, event.rawX, event.rawY) &&
+            !insideBounds(recent, event.rawX, event.rawY)
+        ) hideRecent()
+        return super.dispatchTouchEvent(event)
     }
 
     private fun drawAiToggle() {
@@ -331,7 +385,7 @@ class MainActivity : Activity() {
             val uri = android.net.Uri.parse(words)
             if ((uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && !uri.host.isNullOrBlank()) {
                 RecentLinks.add(this, words)
-                recent.visibility = View.GONE
+                hideRecent()
                 startActivity(Intent(this, PlayerActivity::class.java).setData(uri))
             } else {
                 note("Enter a valid HTTP or HTTPS stream link.")
@@ -339,7 +393,7 @@ class MainActivity : Activity() {
             return
         }
         Settings.addSearch(this, words)
-        recent.visibility = View.GONE
+        hideRecent()
         search(words)
     }
 
