@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - name: Index all movie and TV catalogue pages
+      - name: Index multilingual catalogue pages
         env:
           WORKER_URL: ${{ secrets.MEDIAHUB_WORKER_URL }}
           INDEX_TOKEN: ${{ secrets.MEDIAHUB_INDEX_TOKEN }}
@@ -29,14 +29,15 @@ jobs:
             exit 1
           fi
           WORKER_URL="${WORKER_URL%/}"
+          # Start at page 1 on each run: the Worker skips IDs already present,
+          # so an interrupted run resumes safely without storing a fragile cursor.
           for type in movie tv; do
             for page in $(seq 1 500); do
               echo "Indexing multilingual $type page $page"
               attempt=1
               while true; do
                 response_file=$(mktemp)
-                if http_code=$(curl --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 \
-                  --output "$response_file" --write-out "%{http_code}" \
+                if http_code=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
                   -X POST "$WORKER_URL/search" \
                   -H "Authorization: Bearer $INDEX_TOKEN" \
                   -H "Content-Type: application/json" \
@@ -51,12 +52,24 @@ jobs:
                   echo "$body"
                   break
                 fi
+                # This is a hard daily quota, not a transient failure. Stop now;
+                # the scheduled run tomorrow will skip completed vectors and continue.
+                if [[ "$body" == *"AI_NEURON_LIMIT"* || "$body" == *"daily free allocation"* ]]; then
+                  echo "::warning::Daily Workers AI neuron allowance exhausted at $type page $page. Stopping cleanly; the next scheduled run will resume by skipping existing vectors."
+                  exit 0
+                fi
                 echo "HTTP $http_code on $type page $page (attempt $attempt): $body"
-                if (( attempt >= 8 )); then
-                  echo "Giving up. Re-run the workflow; existing vectors will be skipped."
+                if [[ "$http_code" =~ ^4 && "$http_code" != "429" ]]; then
+                  echo "Non-retryable client error."
                   exit 1
                 fi
-                sleep $(( attempt * 5 ))
+                if (( attempt >= 10 )); then
+                  echo "Giving up at $type page $page. The next run will safely retry this page."
+                  exit 1
+                fi
+                delay=$(( attempt * 10 ))
+                if (( delay > 90 )); then delay=90; fi
+                sleep "$delay"
                 attempt=$(( attempt + 1 ))
               done
             done
