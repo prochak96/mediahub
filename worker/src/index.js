@@ -99,7 +99,10 @@ async function wikipediaTitles(query) {
       headers: { "User-Agent": "MediaHub/1.0 (https://github.com/prochak96/mediahub)" },
       signal: AbortSignal.timeout(4000),
     });
-    if (!response.ok) return [];
+    if (!response.ok) {
+      console.log("wikipedia lookup failed: HTTP " + response.status);
+      return [];
+    }
     const pages = (await response.json()).query?.pages || [];
     return pages.sort((a, b) => a.index - b.index).flatMap(page => {
       // e.g. "2007 film by Aamir Khan" or "2019 Indian television series"
@@ -111,7 +114,8 @@ async function wikipediaTitles(query) {
         type: found[2].toLowerCase() === "series" ? "tv" : "movie",
       }];
     });
-  } catch {
+  } catch (error) {
+    console.log("wikipedia lookup failed: " + error.message);
     return []; // an extra source; search carries on without it
   }
 }
@@ -300,7 +304,7 @@ async function handle(request, env) {
     if (action === "interpret") {
       let result, modelError;
       try {
-      result = await cachedModel("interpret-v4", query, null, 3600, () => complete(env,
+      result = await cachedModel("interpret-v5", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage, suggestedTitles, searchMode. Interpret short, fragmentary searches as natural-language descriptions, not literal title searches. Resolve distinctive character, disability, relationship, event, or plot clues to well-known released works when confident, even if the clue is not a TMDB keyword. For example, the search phrase 'Bollywood movie dyslexic boy' should suggest Taare Zameen Par (2007); 'korean movie about true unsolved murders' should include Memories of Murder (2003). searchMode should be specific for a narrow identifying description, a distinctive plot/character/appearance clue, or a highly constrained request; use broad for general recommendations, genres, moods, eras, or open-ended discovery. suggestedTitles is a list of up to 8 objects with title (string), year (string), and type (movie or tv): real, released works you are confident match the whole request, best first, using their English release title. Use an empty list when unsure. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person; leave out any suggestion you are not sure exists. Treat language and industry requests as hard constraints, not preferences.",
         query, 1500));
       } catch (error) {
@@ -314,8 +318,15 @@ async function handle(request, env) {
           year: /^\d{4}$/.test(String(item.year || "")) ? String(item.year) : "",
           type: item.type === "tv" ? "tv" : "movie",
         }));
-      const fromWikipedia = result.searchMode === "specific" || !fromModel.length
+      // Asked on every descriptive search: the model can't be trusted to say which ones need it.
+      const fromWikipedia = query.trim().split(/\s+/).length >= 3 || !fromModel.length
         ? await wikipediaTitles(query) : [];
+      // Shows in the Worker logs why a search came back with nothing.
+      console.log(JSON.stringify({
+        event: "interpret", query, searchMode: result.searchMode || "",
+        originalLanguage: result.originalLanguage || "", modelError: modelError?.message || "",
+        fromModel: fromModel.map(item => item.title), fromWikipedia: fromWikipedia.map(item => item.title),
+      }));
       if (modelError && !fromWikipedia.length) throw modelError;
       return reply({
         titleQuery: typeof result.titleQuery === "string" ? result.titleQuery.slice(0, 120) : "",
