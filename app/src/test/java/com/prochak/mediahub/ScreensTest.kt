@@ -235,6 +235,23 @@ class ScreensTest {
         })
     }
 
+    @Test fun pastedStreamLinkUsesTheMainSearchField() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val link = "https://media.test/video.mkv?token=private"
+            val input = activity.findViewById<android.widget.EditText>(1)
+            input.setText(link)
+            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)
+            val launched = shadowOf(activity).nextStartedActivity
+            org.junit.Assert.assertEquals(PlayerActivity::class.java.name, launched.component?.className)
+            org.junit.Assert.assertEquals(link, launched.dataString)
+            org.junit.Assert.assertTrue(RecentLinks.all(activity).contains(link))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun notOutYet() {
         early = true
         shoot(StreamsActivity::class.java, "5-streams-not-out", { putTitle(film.copy(year = "2026")) })
