@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private var fallback = false
     private var filling = 0
     private lateinit var input: EditText
+    private lateinit var aiToggle: TextView
     private lateinit var home: LinearLayout
     private lateinit var found: ScrollView
     private lateinit var results: LinearLayout
@@ -81,6 +82,20 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10))
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        aiToggle = Ui.pill(this, "", selected = Settings.on(this, "ai_search")) {
+            Settings.set(this, "ai_search", if (Settings.on(this, "ai_search")) "no" else "yes")
+            drawAiToggle()
+            if (query.length >= 2 && !looksLikeLink(query)) search(query)
+        }.apply {
+            textSize = 11f
+            setPadding(Ui.dp(this@MainActivity, 11), Ui.dp(this@MainActivity, 10),
+                Ui.dp(this@MainActivity, 11), Ui.dp(this@MainActivity, 10))
+            contentDescription = "Toggle AI search"
+        }
+        bar.addView(aiToggle, LinearLayout.LayoutParams(-2, Ui.dp(this, 40)).apply {
+            marginStart = Ui.dp(this@MainActivity, 8)
+        })
+        drawAiToggle()
         val settingsButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_settings)
             setColorFilter(Ui.TEXT)
@@ -252,6 +267,17 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun drawAiToggle() {
+        val enabled = Settings.on(this, "ai_search")
+        aiToggle.text = if (enabled) "AI ON" else "AI OFF"
+        aiToggle.setTextColor(if (enabled) Ui.INK else Ui.DIM)
+        aiToggle.background = Ui.states(
+            Ui.shape(this, 0xFFFFFFFF.toInt(), 22),
+            Ui.shape(this, if (enabled) Ui.ACCENT else Ui.SURFACE_2, 22,
+                if (enabled) Ui.ACCENT else 0),
+        )
+    }
+
     private fun looksLikeLink(value: String): Boolean =
         value.startsWith("http://", true) || value.startsWith("https://", true)
 
@@ -344,6 +370,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (::aiToggle.isInitialized) drawAiToggle()
         val key = Settings.get(this, "tmdb_api_key")
         personal()
         if (key != loadedFor) {
