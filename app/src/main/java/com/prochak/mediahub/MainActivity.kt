@@ -411,8 +411,8 @@ class MainActivity : Activity() {
             // unmistakable; focus still switches to a high-contrast light state.
             button.background = Ui.states(
                 Ui.shape(this, 0xFFF3F5F9.toInt(), 16),
-                if (selected) Ui.shape(this, 0x553EA6FF, 16, 0xAA3EA6FF)
-                else Ui.shape(this, 0x00161A23, 16)
+                if (selected) Ui.shape(this, 0x553EA6FF.toInt(), 16, 0xAA3EA6FF.toInt())
+                else Ui.shape(this, 0x00161A23.toInt(), 16)
             )
             button.setTextColor(android.content.res.ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
