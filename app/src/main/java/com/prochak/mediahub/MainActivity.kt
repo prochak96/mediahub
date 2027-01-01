@@ -322,6 +322,7 @@ class MainActivity : Activity() {
                 contentDescription = "Remove $words from recent searches"
                 setPadding(Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 3), 0)
                 setOnClickListener {
+                    input.requestFocus()
                     Settings.removeSearch(this@MainActivity, words)
                     showRecent()
                 }
@@ -352,7 +353,8 @@ class MainActivity : Activity() {
         return false
     }
 
-    private fun rootView(): View? = window.decorView.findViewById(android.R.id.content)
+    private fun rootView(): View? =
+        window.decorView.findViewById<FrameLayout>(android.R.id.content)?.getChildAt(0)
 
     private fun insideBounds(view: View, x: Float, y: Float): Boolean {
         val location = IntArray(2)
