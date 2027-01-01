@@ -582,14 +582,13 @@ object Api {
 
     fun search(context: Context, query: String): List<Title> {
         val languageConstraint = requestedLanguage(query)
-        val aiEnabled = Settings.on(context, "ai_search") &&
-            Settings.get(context, "llm_endpoint").isNotBlank()
+        val aiMode = Settings.on(context, "ai_search")
+        val llmAvailable = aiMode && Settings.get(context, "llm_endpoint").isNotBlank()
         val m = Regex("^(.*?)\\s+\\(?((19|20)\\d\\d)\\)?$").find(query)
         val name = m?.groupValues?.get(1) ?: query
         val year = m?.groupValues?.get(2)
 
-        // Always try the fast, ordinary title endpoint first. Exact title matches
-        // should never wait for AI interpretation, semantic retrieval or reranking.
+        // Always try ordinary title search first. Exact matches must not wait for AI.
         val titleHits = try {
             tmdbSearch(context, name)
         } catch (e: IOException) {
@@ -600,35 +599,30 @@ object Api {
             val films = of("movie")
             val shows = of("series")
             if (films.isFailure && shows.isFailure) films.getOrThrow()
-            val merged = Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
-            // Cinemeta doesn't say what language a title is in, so it can't be filtered by one.
-            return merged.filter { (year == null || it.year == year) &&
-                (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
+            Cinemeta.merge(films.getOrDefault(emptyList()), shows.getOrDefault(emptyList()), name)
         }
 
         val directMatches = titleHits.filter {
             Cinemeta.same(it.name, name) &&
                 (year == null || it.year == year) &&
-                (languageConstraint == null || it.language == languageConstraint)
+                (languageConstraint == null || it.id < 0 || it.language == languageConstraint)
         }
         if (directMatches.isNotEmpty()) return directMatches
 
-        // Only non-title-like queries need AI interpretation and semantic discovery.
-        if (aiEnabled) {
+        // Natural-language queries still use AI interpretation when configured.
+        if (llmAvailable) {
             val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
             aiResults?.filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
                 ?.takeIf { it.isNotEmpty() }?.let { return it }
         }
 
-        // AI disabled (or unavailable): preserve classic title search, with the
-        // existing people/keyword expansion only when AI mode is enabled.
-        val combined = if (aiEnabled) {
+        // Keep AI-mode people/keyword discovery even when no LLM endpoint is configured.
+        val combined = if (aiMode) {
             (titleHits + smartSearch(context, query, languageConstraint)).distinctBy { it.tv to it.id }
         } else titleHits
         return combined.filter { (year == null || it.year == year) &&
-            (languageConstraint == null || it.language == languageConstraint) }
+            (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
     }
-
     private fun tmdbSearch(context: Context, name: String): List<Title> {
         val reply = tmdb(context, "/search/multi?include_adult=false&query=" + encode(name), interactive = true)
         return searchTitles(reply)
