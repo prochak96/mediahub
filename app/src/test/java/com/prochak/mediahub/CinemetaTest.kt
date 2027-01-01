@@ -20,7 +20,7 @@ class CinemetaTest {
     private var asked = 0
 
     private fun reply(url: String): String? = when {
-        "themoviedb" in url -> {
+        "api.tmdb.org" in url -> {
             asked++
             throw IOException("Network error (SocketTimeoutException)")
         }
@@ -67,7 +67,7 @@ class CinemetaTest {
         for (status in listOf(401, 403, 429, 451, 503)) {
             Api.reset()
             Api.fake = { url ->
-                if ("themoviedb" in url) throw IOException("HTTP $status")
+                if ("api.tmdb.org" in url) throw IOException("HTTP $status")
                 reply(url)
             }
             assertFalse(Api.checkTmdb(app))
@@ -79,7 +79,7 @@ class CinemetaTest {
     @Test fun htmlAndUnexpectedJsonUseCinemeta() {
         for (body in listOf("<html>Access denied</html>", """{"blocked":true}""")) {
             Api.reset()
-            Api.fake = { url -> if ("themoviedb" in url) body else reply(url) }
+            Api.fake = { url -> if ("api.tmdb.org" in url) body else reply(url) }
             assertEquals("Alien", Api.search(app, "alien").first().name)
             assertTrue(Api.tmdbDown)
         }
@@ -87,7 +87,7 @@ class CinemetaTest {
 
     @Test fun hungConnectionHasAnOverallDeadline() {
         Api.fake = { url ->
-            if ("themoviedb" in url) {
+            if ("api.tmdb.org" in url) {
                 Thread.sleep(20_000)
                 null
             } else reply(url)
