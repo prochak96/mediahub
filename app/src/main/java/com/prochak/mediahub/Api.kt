@@ -563,10 +563,22 @@ object Api {
             fun fits(t: Title) = t.tv == tv &&
                 (year == null || t.year.toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } == true)
             // TMDB often files a film under its English name ("Like Stars on Earth" for
-            // Taare Zameen Par), so failing an exact match, its best hit from that year will do.
+            // Taare Zameen Par), so failing that, a top hit must list this name as another title.
             found.firstOrNull { fits(it) && Cinemeta.same(it.name, name) }
-                ?: found.firstOrNull { year != null && it.id > 0 && fits(it) }
+                ?: found.filter { year != null && it.id > 0 && fits(it) }.take(3)
+                    .firstOrNull { knownAs(context, it, name) }
         }
+
+    private fun knownAs(context: Context, title: Title, name: String): Boolean = runCatching {
+        val type = if (title.tv) "tv" else "movie"
+        val reply = tmdb(context, "/$type/${title.id}?append_to_response=alternative_titles", interactive = true)
+        val other = reply.optJSONObject("alternative_titles")
+        // films list these under "titles", shows under "results"
+        val alternatives = objects(other?.optJSONArray(if (title.tv) "results" else "titles"))
+            .map { it.optString("title") }
+        (alternatives + reply.optString(if (title.tv) "original_name" else "original_title"))
+            .any { it.isNotEmpty() && Cinemeta.same(it, name) }
+    }.getOrDefault(false)
 
     fun search(context: Context, query: String): List<Title> {
         val languageConstraint = requestedLanguage(query)
