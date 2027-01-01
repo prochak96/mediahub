@@ -98,7 +98,7 @@ object Cinemeta {
     private fun titleWords(value: String): List<String> =
         value.lowercase()
             .replace("&", " and ")
-            .split(Regex("[^\\\\p{L}\\\\p{N}]+"))
+            .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.isNotBlank() }
             .map { numberWords[it] ?: it }
             .dropWhile { it in setOf("a", "an", "the") }
