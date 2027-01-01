@@ -182,6 +182,7 @@ class CinemetaTest {
         assertEquals(listOf("Seven"), Api.search(app, "seven").map { it.name })
         assertTrue(Cinemeta.same("The Matrix", "Matrix"))
         assertTrue(Cinemeta.same("Seven Samurai", "7 Samurai"))
+        assertTrue(Cinemeta.same("Pulp Fiction", "Pulp-Fiction"))
         assertTrue(Cinemeta.same("A Beautiful Mind", "Beautiful Mind"))
         assertTrue(Cinemeta.same("An Education", "Education"))
     }
