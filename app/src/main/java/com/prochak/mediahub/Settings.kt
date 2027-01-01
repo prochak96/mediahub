@@ -30,4 +30,13 @@ object Settings {
         val list = (listOf(clean) + recentSearches(context).filter { !it.equals(clean, true) }).take(5)
         prefs(context).edit().putString("searches", list.joinToString("\n")).apply()
     }
+
+    fun removeSearch(context: Context, query: String) {
+        val list = recentSearches(context).filterNot { it.equals(query, true) }
+        prefs(context).edit().putString("searches", list.joinToString("\n")).apply()
+    }
+
+    fun clearSearches(context: Context) {
+        prefs(context).edit().remove("searches").apply()
+    }
 }
