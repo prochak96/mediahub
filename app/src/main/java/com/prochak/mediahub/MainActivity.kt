@@ -18,19 +18,12 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Home: the search box, which stays at the top, over a picture of the focused title
- * and rows of things to watch. Typing swaps the rows for results.
+ * Home: search and catalogue shelves. Typing swaps the shelves for results.
  */
 class MainActivity : Activity() {
-    private lateinit var picture: ImageView
-    private lateinit var heroTitle: TextView
-    private lateinit var heroAbout: LinearLayout
-    private lateinit var heroText: TextView
-    private lateinit var heroButton: TextView
     private lateinit var watching: LinearLayout
     private lateinit var mine: LinearLayout
     private lateinit var shelves: LinearLayout
-    private var hero: Title? = null
     private var loadedFor: String? = null
     /** Whether the rows came from Cinemeta because TMDB didn't answer. */
     private var fallback = false
@@ -59,9 +52,6 @@ class MainActivity : Activity() {
             setBackgroundColor(Ui.BG)
             isFocusableInTouchMode = true
         }
-        picture = Ui.backdrop(this, root)
-        // Keep the backdrop atmospheric; it is deliberately independent of the focused title.
-
         val page = Ui.column(this)
         page.fitsSystemWindows = true
         // the scrolling rows must stay inside their own area
@@ -152,31 +142,8 @@ class MainActivity : Activity() {
         }
         contentArea.addView(found, FrameLayout.LayoutParams(-1, -1))
 
-        // the focused title: fixed above the rows on a TV, scrolling with them on a phone
-        val about = Ui.column(this)
-        about.gravity = android.view.Gravity.BOTTOM
-        about.setPadding(side, 0, side, Ui.dp(this, 8))
-        val width = if (wide) Ui.dp(this, 480) else -1
-        heroTitle = Ui.text(this, "", if (wide) 30f else 24f, bold = true, lines = 2)
-        heroAbout = Ui.line(this)
-        heroText = Ui.text(this, "", 13f, Ui.DIM, lines = if (wide) 3 else 2)
-        heroText.setLineSpacing(0f, 1.2f)
-        heroButton = Ui.pill(this, "View details", primary = true) { hero?.let { Ui.open(this, it) } }
-        about.addView(heroTitle, LinearLayout.LayoutParams(width, -2))
-        about.addView(heroAbout, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
-        about.addView(heroText, LinearLayout.LayoutParams(width, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
-        // a remote opens the card it is on; the button is for touch
-        if (!television) {
-            about.addView(heroButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
-        }
-
+        // No featured-title/last-played hero: Home starts directly with the shelves.
         val rows = Ui.column(this)
-        if (wide) {
-            home.addView(about, LinearLayout.LayoutParams(-1, 0, 0.9f))
-        } else {
-            val height = Ui.dp(this, resources.configuration.screenHeightDp * 2 / 5)
-            rows.addView(about, LinearLayout.LayoutParams(-1, height))
-        }
         watching = Ui.column(this)
         mine = Ui.column(this)
         shelves = Ui.column(this)
@@ -208,29 +175,39 @@ class MainActivity : Activity() {
         contentArea.addView(myListScroll, FrameLayout.LayoutParams(-1, -1))
 
         tabBar = Ui.line(this).apply {
-            setPadding(side, Ui.dp(this@MainActivity, 8), side, Ui.dp(this@MainActivity, 8))
-            setBackgroundColor(Ui.SURFACE)
+            gravity = android.view.Gravity.CENTER
+            setPadding(Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 7),
+                Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 7))
+            background = Ui.shape(this@MainActivity, 0xCC171D28.toInt(), 22, 0x443EA6FF)
+            elevation = Ui.dp(this@MainActivity, 8).toFloat()
         }
         listOf("Home", "Continue Watching", "My List").forEach { tab ->
-            val button = Ui.pill(this, tab, selected = tab == "Home") { selectTab(tab) }
-            button.textSize = if (wide) 14f else 12f
+            val button = Ui.text(this, tab, if (wide) 14f else 12f, Ui.DIM, bold = true, lines = 1).apply {
+                gravity = android.view.Gravity.CENTER
+                setPadding(Ui.dp(this@MainActivity, 9), Ui.dp(this@MainActivity, 11),
+                    Ui.dp(this@MainActivity, 9), Ui.dp(this@MainActivity, 11))
+                isFocusable = true
+                isClickable = true
+                setOnClickListener { selectTab(tab) }
+                Ui.lift(this, 1.035f)
+            }
             tabButtons[tab] = button
-            tabBar.addView(button, LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f).apply {
-                marginStart = Ui.dp(this@MainActivity, 4)
-                marginEnd = Ui.dp(this@MainActivity, 4)
+            tabBar.addView(button, LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f).apply {
+                marginStart = Ui.dp(this@MainActivity, 3)
+                marginEnd = Ui.dp(this@MainActivity, 3)
             })
         }
-        page.addView(tabBar, LinearLayout.LayoutParams(-1, -2))
+        page.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply {
+            marginStart = side
+            marginEnd = side
+            bottomMargin = Ui.dp(this@MainActivity, 10)
+        })
         activeTab = Settings.get(this, "main_tab").takeIf {
             it in listOf("Home", "Continue Watching", "My List")
         } ?: "Home"
         setContentView(root)
         selectTab(activeTab, persist = false)
-        heroTitle.text = "Browse films and shows"
-        heroText.text = "Search or browse while the catalogue loads."
-        heroButton.visibility = View.GONE
-
-        input.addTextChangedListener(object : TextWatcher {
+         input.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) = changed()
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -430,12 +407,17 @@ class MainActivity : Activity() {
         found.visibility = View.GONE
         tabButtons.forEach { (name, button) ->
             val selected = name == tab
+            // A translucent accent surface and bright text make the active tab
+            // unmistakable; focus still switches to a high-contrast light state.
             button.background = Ui.states(
-                Ui.shape(this, 0xFFFFFFFF.toInt(), 24),
-                Ui.shape(this, if (selected) 0xFF3A4356.toInt() else Ui.SURFACE_2, 24,
-                    if (selected) Ui.ACCENT else 0)
+                Ui.shape(this, 0xFFF3F5F9.toInt(), 16),
+                if (selected) Ui.shape(this, 0x553EA6FF, 16, 0xAA3EA6FF)
+                else Ui.shape(this, 0x00161A23, 16)
             )
-            button.setTextColor(if (selected) Ui.INK else Ui.TEXT)
+            button.setTextColor(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(Ui.INK, Ui.INK, if (selected) Ui.TEXT else Ui.DIM)
+            ))
         }
         if (::continuePage.isInitialized && tab == "Continue Watching") renderContinueTab()
         if (::myListPage.isInitialized && tab == "My List") renderMyListTab()
@@ -529,20 +511,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun show(t: Title, note: String = "") {
-        hero = t
-        heroButton.visibility = View.VISIBLE
-        heroTitle.text = t.name
-        Ui.chips(this, heroAbout, listOf(note, t.year, if (t.tv) "Series" else "Film"))
-        heroText.text = t.overview
-        // Home's backdrop is intentionally not tied to the Continue Watching or focused card.
-        Ratings.title(this, t.tv, t.id) {
-            if (hero?.id != t.id) return@title
-            Ui.chips(this, heroAbout, listOf(note, t.year, if (t.tv) "Series" else "Film") +
-                it.label(t.rating).split("   "))
-        }
-    }
-
     private fun shelf(into: LinearLayout, name: String): LinearLayout {
         into.addView(Ui.text(this, name, 16f, bold = true).apply {
             setPadding(Ui.side(this@MainActivity), Ui.dp(this@MainActivity, 10), 0, 0)
@@ -564,7 +532,7 @@ class MainActivity : Activity() {
                 val state = if (w.finished) "$where · next episode" else "$where · $left min left"
                 val cardPair = Ui.card(this, w.title.backdrop ?: w.title.poster,
                     if (w.title.tv) "${w.title.name} · $where" else w.title.name, state, 192, 108,
-                    size = "w500", progress = w.progress, onFocus = { show(w.title, where) }) { Ui.open(this, w.title) }
+                    size = "w500", progress = w.progress ) { Ui.open(this, w.title) }
                 val card = cardPair.first
                 val art = card.getChildAt(0) as? FrameLayout
                 val dismiss = Ui.text(this, "×", 20f, Ui.TEXT, bold = true).apply {
@@ -581,12 +549,11 @@ class MainActivity : Activity() {
                 card.setOnLongClickListener { showWatchActions(this, w.title, w.season, w.episode, w.episodeName) { personal() }; true }
                 cards.addView(card)
             }
-            if (hero == null) show(resume.first().title)
         }
         val saved = Library.myList(this)
         if (saved.isNotEmpty()) {
             val cards = shelf(mine, "My list")
-            for (t in saved) cards.addView(Ui.titleCard(this, t, onFocus = { show(t) }))
+            for (t in saved) cards.addView(Ui.titleCard(this, t ))
         }
         if (focused != null && !focused.isAttachedToWindow) first(watching)
         if (::continuePage.isInitialized) renderContinueTab()
@@ -629,7 +596,7 @@ class MainActivity : Activity() {
                 val detail = if (w.finished) "$where · next episode" else "$where · $remaining min left"
                 val (card, _) = Ui.card(this, w.title.backdrop ?: w.title.poster,
                     w.title.name, detail, 164, 92, size = "w500", progress = w.progress,
-                    onFocus = { show(w.title, where) }) { Ui.open(this, w.title) }
+ ) { Ui.open(this, w.title) }
                 val art = card.getChildAt(0) as? FrameLayout
                 val dismiss = Ui.text(this, "×", 20f, Ui.TEXT, bold = true).apply {
                     gravity = android.view.Gravity.CENTER
@@ -682,7 +649,7 @@ class MainActivity : Activity() {
         titles.chunked(across).forEach { group ->
             val row = Ui.line(this).apply { gravity = android.view.Gravity.TOP }
             group.forEach { t ->
-                val card = Ui.titleCard(this, t, onFocus = { show(t) })
+                val card = Ui.titleCard(this, t)
                 card.setOnLongClickListener {
                     showWatchActions(this, t, changed = { personal() })
                     true
@@ -756,9 +723,8 @@ class MainActivity : Activity() {
                     cards.addView(Ui.text(this, "Catalogue unavailable. Retry above.", 13f, Ui.DIM))
                     return@load
                 }
-                for (t in titles) cards.addView(Ui.titleCard(this, t, onFocus = { show(t) }))
+                for (t in titles) cards.addView(Ui.titleCard(this, t))
                 if (titles.isEmpty()) cards.addView(Ui.text(this, "No titles listed.", 13f, Ui.DIM))
-                if (hero == null && titles.isNotEmpty()) show(titles.first())
                 // Never move focus away from Search or Settings as an async row arrives.
                 if (television && currentFocus == null) input.requestFocus()
             }
