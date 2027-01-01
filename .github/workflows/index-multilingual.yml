@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - name: Index multilingual catalogue pages
+      - name: Finish English catalogue tail, then populate multilingual index
         env:
           WORKER_URL: ${{ secrets.MEDIAHUB_WORKER_URL }}
           INDEX_TOKEN: ${{ secrets.MEDIAHUB_INDEX_TOKEN }}
@@ -29,48 +29,59 @@ jobs:
             exit 1
           fi
           WORKER_URL="${WORKER_URL%/}"
-          # Start at page 1 on each run: the Worker skips IDs already present,
-          # so an interrupted run resumes safely without storing a fragile cursor.
+
+          index_page() {
+            local action="$1" type="$2" page="$3" label="$4"
+            local attempt=1 http_code body response_file delay
+            while true; do
+              response_file=$(mktemp)
+              if http_code=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
+                -X POST "$WORKER_URL/search" \
+                -H "Authorization: Bearer $INDEX_TOKEN" \
+                -H "Content-Type: application/json" \
+                --data "{\"action\":\"$action\",\"type\":\"$type\",\"page\":$page}"); then
+                :
+              else
+                http_code="000"
+              fi
+              body=$(cat "$response_file")
+              rm -f "$response_file"
+              if [[ "$http_code" =~ ^2 ]]; then
+                echo "$body"
+                return 0
+              fi
+              if [[ "$body" == *"AI_NEURON_LIMIT"* || "$body" == *"daily free allocation"* ]]; then
+                echo "::warning::Daily Workers AI neuron allowance exhausted during $label $type page $page. Stopping cleanly; tomorrow's scheduled run will resume by skipping completed vectors."
+                exit 0
+              fi
+              echo "HTTP $http_code on $label $type page $page (attempt $attempt): $body"
+              if [[ "$http_code" =~ ^4 && "$http_code" != "429" ]]; then
+                echo "Non-retryable client error."
+                return 1
+              fi
+              if (( attempt >= 10 )); then
+                echo "Giving up at $label $type page $page. The next run will safely retry this page."
+                return 1
+              fi
+              delay=$(( attempt * 10 ))
+              if (( delay > 90 )); then delay=90; fi
+              sleep "$delay"
+              attempt=$(( attempt + 1 ))
+            done
+          }
+
+          # The last English indexing run reached TV page 408 before a 502.
+          # Complete pages 409–500 first. Existing vectors are skipped by the Worker.
+          for page in $(seq 409 500); do
+            echo "Completing English TV catalogue page $page"
+            index_page "index" "tv" "$page" "English catalogue"
+          done
+
+          # Start at page 1 every day: already-indexed IDs are skipped, so the
+          # run naturally resumes at the first page that still needs embeddings.
           for type in movie tv; do
             for page in $(seq 1 500); do
               echo "Indexing multilingual $type page $page"
-              attempt=1
-              while true; do
-                response_file=$(mktemp)
-                if http_code=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
-                  -X POST "$WORKER_URL/search" \
-                  -H "Authorization: Bearer $INDEX_TOKEN" \
-                  -H "Content-Type: application/json" \
-                  --data "{\"action\":\"index-multilingual\",\"type\":\"$type\",\"page\":$page}"); then
-                  :
-                else
-                  http_code="000"
-                fi
-                body=$(cat "$response_file")
-                rm -f "$response_file"
-                if [[ "$http_code" =~ ^2 ]]; then
-                  echo "$body"
-                  break
-                fi
-                # This is a hard daily quota, not a transient failure. Stop now;
-                # the scheduled run tomorrow will skip completed vectors and continue.
-                if [[ "$body" == *"AI_NEURON_LIMIT"* || "$body" == *"daily free allocation"* ]]; then
-                  echo "::warning::Daily Workers AI neuron allowance exhausted at $type page $page. Stopping cleanly; the next scheduled run will resume by skipping existing vectors."
-                  exit 0
-                fi
-                echo "HTTP $http_code on $type page $page (attempt $attempt): $body"
-                if [[ "$http_code" =~ ^4 && "$http_code" != "429" ]]; then
-                  echo "Non-retryable client error."
-                  exit 1
-                fi
-                if (( attempt >= 10 )); then
-                  echo "Giving up at $type page $page. The next run will safely retry this page."
-                  exit 1
-                fi
-                delay=$(( attempt * 10 ))
-                if (( delay > 90 )); then delay=90; fi
-                sleep "$delay"
-                attempt=$(( attempt + 1 ))
-              done
+              index_page "index-multilingual" "$type" "$page" "multilingual catalogue"
             done
           done
