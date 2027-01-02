@@ -179,7 +179,8 @@ class DetailsActivity : Activity() {
         val row = Ui.strip(this, seasonTabs)
         for (s in seasons) {
             val name = if (s.number == 0) "Specials" else "Season ${s.number}"
-            val tab = Ui.pill(this, name, selected = s.number == season) {
+            val label = if (s.number > 0 && Library.isMarkedWatched(this, title, s.number, -1)) "$name  ✓" else name
+            val tab = Ui.pill(this, label, selected = s.number == season) {
                 season = s.number
                 drawTabs()
                 loadSeason(false)
