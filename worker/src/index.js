@@ -226,19 +226,29 @@ async function semanticSearch(env, query, language, limit) {
       ...(filter ? { filter } : {}),
     });
   }
-  // Prefer multilingual matches, but fill any remaining slots from the old
-  // English index while the new catalogue is being populated.
-  let matches = [];
-  let usedMultilingual = false;
-  if (env.VECTORIZE_MULTI) {
-    const multilingual = await queryIndex(env.VECTORIZE_MULTI, MULTILINGUAL_EMBEDDING_MODEL);
-    matches = multilingual.matches || [];
-    usedMultilingual = matches.length > 0;
-  }
-  if (env.VECTORIZE && matches.length < topK) {
-    const english = await queryIndex(env.VECTORIZE, EMBEDDING_MODEL);
-    matches = [...matches, ...(english.matches || [])];
-  }
+  // Both indexes are independent. Query them concurrently, preserving the
+  // multilingual-first merge order and allowing either index to fail gracefully.
+  const [multiResult, englishResult] = await Promise.all([
+    env.VECTORIZE_MULTI
+      ? queryIndex(env.VECTORIZE_MULTI, MULTILINGUAL_EMBEDDING_MODEL).catch(error => {
+          console.log("multilingual semantic lookup failed: " + error.message);
+          return null;
+        })
+      : Promise.resolve(null),
+    env.VECTORIZE
+      ? queryIndex(env.VECTORIZE, EMBEDDING_MODEL).catch(error => {
+          console.log("English semantic lookup failed: " + error.message);
+          return null;
+        })
+      : Promise.resolve(null),
+  ]);
+  const multilingualMatches = multiResult?.matches || [];
+  const englishMatches = englishResult?.matches || [];
+  const usedMultilingual = multilingualMatches.length > 0;
+  const matches = [
+    ...multilingualMatches,
+    ...(multilingualMatches.length < topK ? englishMatches : []),
+  ];
   const seen = new Set();
   const results = matches.map(match => {
     const m = match.metadata || {};
@@ -303,6 +313,9 @@ async function handle(request, env) {
     }
     if (action === "interpret") {
       let result, modelError;
+      // Start Wikipedia alongside interpretation so the two upstream calls overlap.
+      const wikipediaPromise = query.trim().split(/\s+/).length >= 3
+        ? wikipediaTitles(query) : Promise.resolve([]);
       try {
       result = await cachedModel("interpret-v5", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage, suggestedTitles, searchMode. Interpret short, fragmentary searches as natural-language descriptions, not literal title searches. Resolve distinctive character, disability, relationship, event, or plot clues to well-known released works when confident, even if the clue is not a TMDB keyword. For example, the search phrase 'Bollywood movie dyslexic boy' should suggest Taare Zameen Par (2007); 'korean movie about true unsolved murders' should include Memories of Murder (2003). searchMode should be specific for a narrow identifying description, a distinctive plot/character/appearance clue, or a highly constrained request; use broad for general recommendations, genres, moods, eras, or open-ended discovery. suggestedTitles is a list of up to 8 objects with title (string), year (string), and type (movie or tv): real, released works you are confident match the whole request, best first, using their English release title. Use an empty list when unsure. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person; leave out any suggestion you are not sure exists. Treat language and industry requests as hard constraints, not preferences.",
@@ -319,8 +332,7 @@ async function handle(request, env) {
           type: item.type === "tv" ? "tv" : "movie",
         }));
       // Asked on every descriptive search: the model can't be trusted to say which ones need it.
-      const fromWikipedia = query.trim().split(/\s+/).length >= 3 || !fromModel.length
-        ? await wikipediaTitles(query) : [];
+      const fromWikipedia = await wikipediaPromise;
       // Shows in the Worker logs why a search came back with nothing.
       console.log(JSON.stringify({
         event: "interpret", query, searchMode: result.searchMode || "",
