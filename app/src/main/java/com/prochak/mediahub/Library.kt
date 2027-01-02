@@ -102,7 +102,7 @@ object Library {
     fun setSeasonTotals(context: Context, t: Title, seasons: List<Season>) {
         if (!t.tv) return
         val totals = JSONObject()
-        seasons.filter { it.number > 0 && it.episodes > 0 }
+        seasons.filter { it.number >= 0 && it.episodes > 0 }
             .forEach { totals.put(it.number.toString(), it.episodes) }
         prefs(context).edit().putString("season_totals:${t.id}", totals.toString()).apply()
     }
@@ -131,7 +131,40 @@ object Library {
         return show?.optBoolean("watched", true) == true
     }
 
+    /** A season action writes an explicit marker for every known episode, so old
+     *  70% progress and previous episode-level marks cannot undo the season action. */
+    private fun markSeason(context: Context, t: Title, season: Int, watched: Boolean) {
+        val oldWatched = read(context, "watched")
+        val oldHistory = read(context, "history")
+        val episodeNumbers = linkedSetOf<Int>()
+        val total = runCatching {
+            JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
+                .optInt(season.toString(), 0)
+        }.getOrDefault(0)
+        for (number in 1..total) episodeNumbers.add(number)
+        for (entry in oldWatched + oldHistory) {
+            if (same(entry, t) && entry.optInt("season", -1) == season) {
+                val number = entry.optInt("episode", -1)
+                if (number > 0) episodeNumbers.add(number)
+            }
+        }
+        val markers = episodeNumbers.map { number ->
+            json(t).put("season", season).put("episode", number).put("watched", watched)
+        }
+        val seasonMarker = json(t).put("season", season).put("episode", -1).put("watched", watched)
+        write(context, "watched", listOf(seasonMarker) + markers + oldWatched.filterNot {
+            same(it, t) && it.optInt("season", -1) == season
+        })
+        write(context, "history", oldHistory.filterNot {
+            same(it, t) && it.optInt("season", -1) == season
+        })
+    }
+
     fun markWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1, name: String = "") {
+        if (t.tv && season >= 0 && episode < 0) {
+            markSeason(context, t, season, true)
+            return
+        }
         val entry = json(t).put("season", season).put("episode", episode)
             .put("episodeName", name).put("watched", true)
         val showLevel = t.tv && season < 0 && episode < 0
@@ -140,13 +173,16 @@ object Library {
                 if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
             }
         write(context, "watched", listOf(entry) + watched)
-        // A show-level action clears all stale episode progress; an episode action clears only itself.
         write(context, "history", read(context, "history").filterNot {
             if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
         })
     }
 
     fun markUnwatched(context: Context, t: Title, season: Int = -1, episode: Int = -1) {
+        if (t.tv && season >= 0 && episode < 0) {
+            markSeason(context, t, season, false)
+            return
+        }
         val showLevel = t.tv && season < 0 && episode < 0
         val rest = read(context, "watched").filterNot {
             if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
@@ -247,8 +283,7 @@ fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: 
     } else if (isSeason) {
         addOption(
             if (itemMarked) "Mark season as unwatched" else "Mark season as watched",
-            if (itemMarked) "Unmarks the season; episodes already over 70% remain watched."
-            else "Marks the season while keeping each episode's saved progress.",
+            "Applies to every episode in this season and clears its old playback progress.",
         ) {
             if (itemMarked) Library.markUnwatched(context, title, season, -1)
             else Library.markWatched(context, title, season, -1)
