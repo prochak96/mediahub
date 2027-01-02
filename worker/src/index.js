@@ -309,7 +309,10 @@ async function handle(request, env) {
     if (action === "semantic") {
       const language = /^[a-z]{2}$/i.test(String(input.originalLanguage || ""))
         ? String(input.originalLanguage).toLowerCase() : "";
-      return reply(await semanticSearch(env, query, language, input.limit));
+      // Embeddings and vector queries are deterministic for a given query and
+      // language. Cache the merged result to avoid paying for repeat searches.
+      return reply(await cachedModel("semantic-v1-" + language, query, null, 3600,
+        () => semanticSearch(env, query, language, input.limit)));
     }
     if (action === "interpret") {
       let result, modelError;
