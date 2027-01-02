@@ -455,14 +455,9 @@ class MainActivity : Activity() {
         searching(true)
         note("Searching…")
         pendingSearch?.cancel(true)
-        pendingSearch = Api.loadSearch(this, words) { reply ->
-            if (mine != sequence || isDestroyed) return@loadSearch
-            val titles = reply.getOrElse {
-                note("Search providers unavailable. Try again.")
-                results.addView(Ui.pill(this, "Retry search") { search(words) })
-                return@loadSearch
-            }
-            if (titles.isEmpty()) return@loadSearch note("No matches. Try a plot theme, subject or cast member.")
+        // what is on screen from before ranking, and whether it has been touched since
+        var early: List<Title> = emptyList()
+        fun show(titles: List<Title>) {
             Ui.grid(this, results, titles) {
                 Settings.addSearch(this, it.name)
                 Ui.open(this, it)
@@ -472,6 +467,33 @@ class MainActivity : Activity() {
                     "TMDB can't be reached, so these aren't filtered by language.", 13f, Ui.DIM), top = 12), 0)
             }
         }
+        pendingSearch = Api.loadSearch(this, words, draft = draft@{ titles ->
+            if (mine != sequence || isDestroyed) return@draft
+            early = titles
+            touched = false
+            show(titles)
+        }) { reply ->
+            if (mine != sequence || isDestroyed) return@loadSearch
+            // reorder only if the viewer hasn't started on the list already shown
+            if (early.isNotEmpty() && (touched || results.hasFocus() || reply.getOrNull().isNullOrEmpty())) {
+                return@loadSearch
+            }
+            val titles = reply.getOrElse {
+                note("Search providers unavailable. Try again.")
+                results.addView(Ui.pill(this, "Retry search") { search(words) })
+                return@loadSearch
+            }
+            if (titles.isEmpty()) return@loadSearch note("No matches. Try a plot theme, subject or cast member.")
+            if (titles != early) show(titles)
+        }
+    }
+
+    /** Set by any touch, so a list being scrolled isn't reordered under the finger. */
+    private var touched = false
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) touched = true
+        return super.dispatchTouchEvent(event)
     }
 
     /** Back leaves the search before it leaves the app. */

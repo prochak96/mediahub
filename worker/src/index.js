@@ -28,8 +28,12 @@ function providers(env) {
   return ordered.filter(Boolean);
 }
 
-async function complete(env, system, user, maxTokens) {
-  const configured = providers(env);
+// A lighter Groq model can be named for a step; the usual one stays next in line.
+async function complete(env, system, user, maxTokens, groqModel) {
+  const configured = providers(env).flatMap(provider =>
+    provider.name === "groq" && groqModel && groqModel !== provider.model
+      ? [{ ...provider, model: groqModel }, provider]
+      : [provider]);
   if (!configured.length) throw new Error("Configure an OpenRouter key or a Groq key and model");
   let lastError;
   for (const provider of configured) {
@@ -45,6 +49,8 @@ async function complete(env, system, user, maxTokens) {
           model: provider.model,
           temperature: 0.1,
           max_tokens: maxTokens,
+          // gpt-oss thinks before it answers; these steps need little of that
+          ...(provider.name === "groq" && provider.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
           messages: [{ role: "system", content: system }, { role: "user", content: user }],
         }),
       });
@@ -97,7 +103,7 @@ async function wikipediaTitles(query) {
   try {
     const response = await fetch(url, {
       headers: { "User-Agent": "MediaHub/1.0 (https://github.com/prochak96/mediahub)" },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(1500),
     });
     if (!response.ok) {
       console.log("wikipedia lookup failed: HTTP " + response.status);
@@ -336,9 +342,9 @@ async function handle(request, env) {
       const wikipediaPromise = query.trim().length >= 3
         ? wikipediaTitles(query) : Promise.resolve([]);
       try {
-      result = await cachedModel("interpret-v7", query, null, 3600, () => complete(env,
+      result = await cachedModel("interpret-v8", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage, suggestedTitles, searchMode. Interpret short, fragmentary searches as natural-language descriptions, not literal title searches. Resolve distinctive character, appearance, costume, disguise, impersonation, heist, relationship, event, or plot clues to the exact released work when confident, even if the clue is not a TMDB keyword. Treat named actors and creators plus distinctive actions, roles, scenes, or plot events as strong identifying evidence. Prefer the actual work containing the described event over works that merely share a broad theme. Extract every important part of the query and use it to identify likely real, released titles; do not overfit to one keyword or return generic thematic lookalikes. searchMode should be specific for a narrow identifying description, a distinctive plot/character/appearance clue, or a highly constrained request; use broad for general recommendations, genres, moods, eras, or open-ended discovery. suggestedTitles is a list of up to 8 objects with title (string), year (string), and type (movie or tv): real, released works you are confident match the whole request, best first, using their English release title. Use an empty list when unsure. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person; leave out any suggestion you are not sure exists. Treat language and industry requests as hard constraints, not preferences.",
-        query, 1500));
+        query, 1500, env.GROQ_INTERPRET_MODEL));
       } catch (error) {
         modelError = error; // Wikipedia may still name the title
         result = { searchMode: "specific" };
@@ -384,12 +390,12 @@ async function handle(request, env) {
         type: item.type === "tv" ? "tv" : "movie",
         title: String(item.title || "").slice(0, 120),
         year: String(item.year || "").slice(0, 4),
-        overview: String(item.overview || "").slice(0, 320),
+        overview: String(item.overview || "").slice(0, 150),
       })).filter(item => Number.isInteger(item.id) && item.id > 0);
       const allowed = new Set(candidates.map(item => `${item.type}:${item.id}`));
-      const result = await cachedModel("rank-v4", query, candidates, 3600, () => complete(env,
+      const result = await cachedModel("rank-v5", query, candidates, 3600, () => complete(env,
         "Rank the supplied real TMDB candidates by how specifically they satisfy the user's entire discovery request. Identify all key evidence and constraints: named actors or creators, character identity, actions, disguises or appearances, relationships, setting, distinctive plot events, language, era, and requested format. A candidate matching several specific clues must outrank candidates sharing only one broad theme or keyword. When a named performer is supplied, strongly prefer works featuring that performer; when the clue describes a specific scene, role, or plot event, prefer the work that actually contains it over generic thematic lookalikes. Do not let popularity, rating, or shared genre outweigh direct evidence. Use candidate titles, years, and overviews, plus reliable knowledge of the works; short overviews may omit decisive details. If no candidate clearly matches every clue, rank the closest evidence-based matches first without pretending certainty. Return JSON only: {\"ranked\":[{\"id\":number,\"type\":\"movie\"|\"tv\"}]}. Only use IDs and types present in the candidate list. Do not invent titles, IDs, facts, or candidates. Include all plausible candidates, ordered from strongest to weakest match.",
-        JSON.stringify({ query, candidates }), 2200));
+        JSON.stringify({ query, candidates }), 1500));
       const ranked = Array.isArray(result.ranked) ? result.ranked : [];
       const seen = new Set();
       const safe = ranked.map(item => ({

@@ -54,9 +54,10 @@ object Api {
     )
     private val tmdbPool = metadataPool()
     private val cinePool = metadataPool()
-    private val searchTmdbPool = metadataPool(6)
+    // six fan-out lookups plus the two search threads themselves
+    private val searchTmdbPool = metadataPool(8)
     private val searchFanoutPool = Executors.newFixedThreadPool(6)
-    private val searchAiPool = Executors.newFixedThreadPool(2)
+    private val searchAiPool = Executors.newFixedThreadPool(4)
     private val searchCinePool = metadataPool(4)
     // Do not queue interactive searches behind shelves, ratings or stream requests.
     // Keep only the newest pending query if both search workers are occupied.
@@ -89,10 +90,16 @@ object Api {
         }
     }
 
-    fun loadSearch(context: Context, words: String, done: (Result<List<Title>>) -> Unit): java.util.concurrent.Future<*> {
+    /** [draft] gets the AI search's finds before they are ranked; [done] gets the final list. */
+    fun loadSearch(context: Context, words: String, draft: (List<Title>) -> Unit = {},
+                   done: (Result<List<Title>>) -> Unit): java.util.concurrent.Future<*> {
         searchPool.purge()
         return searchPool.submit(Runnable {
-            val result = runCatching { search(context, words) }
+            val result = runCatching {
+                search(context, words) { early ->
+                    if (!Thread.currentThread().isInterrupted) main.post { draft(early) }
+                }
+            }
             if (!Thread.currentThread().isInterrupted) main.post { done(result) }
         })
     }
@@ -392,10 +399,20 @@ object Api {
         requestedLanguage(query) != null && titles.any { it.id < 0 }
 
     /** LLM interprets intent and reranks real TMDB candidates; it never invents catalogue entries. */
-    private fun llmSearch(context: Context, query: String): List<Title>? {
+    private fun llmSearch(context: Context, query: String, draft: (List<Title>) -> Unit): List<Title>? {
         val endpoint = Settings.get(context, "llm_endpoint").trim().trimEnd('/')
         if (!endpoint.startsWith("https://")) return null
         val token = Settings.get(context, "llm_access_token")
+        fun semantic(language: String) = runCatching {
+            postJson("$endpoint/search", JSONObject()
+                .put("action", "semantic")
+                .put("query", query)
+                .put("originalLanguage", language)
+                .put("limit", 50), token)
+        }.getOrNull()
+        // Plot matching needs only the words typed, so it starts alongside interpretation.
+        val typedLanguage = requestedLanguage(query)
+        val semanticFuture = searchAiPool.submit<JSONObject?> { semantic(typedLanguage ?: "") }
         // A failed step is no reason to give up: plot matching may still work without it.
         val interpreted = runCatching {
             postJson("$endpoint/search", JSONObject()
@@ -424,21 +441,8 @@ object Api {
         val interpretedLanguage = plan.optString("originalLanguage").lowercase()
             .takeIf { Regex("^[a-z]{2}$").matches(it) }
         val languageConstraint = requestedLanguage(query) ?: interpretedLanguage
-        // Start semantic retrieval as soon as interpretation reveals any inferred
-        // language constraint. It now overlaps suggested-title and TMDB retrieval.
-        val semanticFuture = searchAiPool.submit<JSONObject?> {
-            runCatching {
-                postJson("$endpoint/search", JSONObject()
-                    .put("action", "semantic")
-                    .put("query", query)
-                    .put("originalLanguage", languageConstraint ?: "")
-                    .put("limit", 50), token)
-            }.getOrNull()
-        }
         val mediaType = plan.optString("mediaType").takeIf { it == "movie" || it == "tv" }
-        val suggested = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
-            .filter { (mediaType == null || (if (it.tv) "tv" else "movie") == mediaType) &&
-                (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
+        val suggestedTasks = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
         val candidates = linkedMapOf<String, Title>()
         val semanticCandidates = linkedMapOf<String, Title>()
         fun add(items: List<Title>) {
@@ -452,11 +456,8 @@ object Api {
         val isBollywood = Regex("(?i)\\bbollywood\\b").containsMatchIn(query)
         val languageParams = if (isBollywood) "&with_original_language=hi&with_origin_country=IN"
             else if (languageConstraint != null) "&with_original_language=$languageConstraint" else ""
-        runCatching {
-            add(tmdbSearch(context, titleQuery).filter {
-                mediaType == null || (if (it.tv) "tv" else "movie") == mediaType
-            })
-        }
+        // every catalogue lookup starts now; none waits for another
+        val titleTask = searchFanoutPool.submit<List<Title>> { tmdbSearch(context, titleQuery) }
         val discoverTypes = mediaType?.let(::listOf) ?: listOf("movie", "tv")
         // Independent person and keyword lookups run concurrently. Keep a modest
         // fan-out (four concepts plus one person lookup) to avoid hammering TMDB.
@@ -500,14 +501,24 @@ object Api {
                 found
             }
         }
+        add(runCatching { titleTask.get(12, TimeUnit.SECONDS) }.getOrDefault(emptyList()))
         retrievalTasks.forEach { task ->
             val found = runCatching { task.get(12, TimeUnit.SECONDS) }.getOrDefault(emptyList())
             add(found)
         }
-        // Semantic plot retrieval was started alongside interpretation above.
-        // It remains optional: failure of this source must not break title search.
-        val semantic = runCatching { semanticFuture.get(27, TimeUnit.SECONDS) }.getOrNull()
-        objects(semantic?.optJSONArray("results")).forEach { item ->
+        val suggested = suggestedTasks
+            .mapNotNull { task -> runCatching { task.get(9, TimeUnit.SECONDS) }.getOrNull() }
+            .filter { (mediaType == null || (if (it.tv) "tv" else "movie") == mediaType) &&
+                (languageConstraint == null || it.id < 0 || it.language == languageConstraint) }
+        // Plot matching remains optional: its failure must not break title search.
+        var semanticReply = runCatching { semanticFuture.get(27, TimeUnit.SECONDS) }.getOrNull()
+        // Interpretation can infer a language the words didn't name. If too few of the
+        // unfiltered matches are in it, ask again for that language alone.
+        if (typedLanguage == null && languageConstraint != null && semanticReply != null &&
+            objects(semanticReply.optJSONArray("results")).count { it.optString("language") == languageConstraint } < 10) {
+            semanticReply = semantic(languageConstraint) ?: semanticReply
+        }
+        objects(semanticReply?.optJSONArray("results")).forEach { item ->
             val id = item.optInt("id")
             val type = item.optString("type")
             if (id > 0 && (type == "movie" || type == "tv")) {
@@ -529,18 +540,29 @@ object Api {
             }
         }
         // neither AI step answered: leave it to the ordinary search
-        if (interpreted == null && semantic == null) return null
+        if (interpreted == null && semanticReply == null) return null
         val pool = (suggested + semanticCandidates.values + candidates.values)
             .distinctBy { it.tv to it.id }
             .filter { year.isBlank() || it.year == year }
         if (pool.isEmpty()) return null
         val rows = JSONArray()
-        pool.filter { it.id > 0 }.take(60).forEach { t ->
-            rows.put(JSONObject().put("id", t.id).put("type", if (t.tv) "tv" else "movie")
-                .put("title", t.name).put("year", t.year).put("overview", t.overview.take(320)))
-        }
+        // Only 30 go to be ranked, so plot matches and catalogue finds take turns;
+        // otherwise plot matches alone could fill every place.
+        val plot = semanticCandidates.values.toList()
+        val catalogue = candidates.values.toList()
+        val turns = (0 until maxOf(plot.size, catalogue.size))
+            .flatMap { listOfNotNull(plot.getOrNull(it), catalogue.getOrNull(it)) }
+        (suggested + turns)
+            .distinctBy { it.tv to it.id }
+            .filter { it.id > 0 && (year.isBlank() || it.year == year) }
+            .take(30)
+            .forEach { t ->
+                rows.put(JSONObject().put("id", t.id).put("type", if (t.tv) "tv" else "movie")
+                    .put("title", t.name).put("year", t.year).put("overview", t.overview.take(150)))
+            }
         // ranking only tidies the order, so failing at it mustn't lose what was found
         if (rows.length() == 0) return pool.take(resultLimit)
+        draft(pool.take(resultLimit))
         val ranked = runCatching {
             postJson("$endpoint/search", JSONObject()
                 .put("action", "rank").put("query", query).put("candidates", rows), token)
@@ -563,7 +585,7 @@ object Api {
     }
 
     /** Titles the model named, kept only if the catalogue has them. */
-    private fun suggestedTitles(context: Context, list: JSONArray?): List<Title> {
+    private fun suggestedTitles(context: Context, list: JSONArray?): List<java.util.concurrent.Future<Title?>> {
         val wanted = (0 until minOf(list?.length() ?: 0, 8)).mapNotNull { i ->
             list!!.optJSONObject(i)?.let { item ->
                 val name = item.optString("title").trim()
@@ -572,7 +594,7 @@ object Api {
         }
         // Each suggested title is an independent catalogue lookup. Resolve them
         // concurrently while preserving the model's original ordering.
-        val tasks = wanted.map { (name, year, tv) ->
+        return wanted.map { (name, year, tv) ->
             searchFanoutPool.submit<Title?> {
                 val found = runCatching {
                     try {
@@ -590,9 +612,6 @@ object Api {
                         .firstOrNull { knownAs(context, it, name) }
             }
         }
-        return tasks.mapNotNull { task ->
-            runCatching { task.get(9, TimeUnit.SECONDS) }.getOrNull()
-        }
     }
 
     private fun knownAs(context: Context, title: Title, name: String): Boolean = runCatching {
@@ -606,7 +625,7 @@ object Api {
             .any { it.isNotEmpty() && Cinemeta.same(it, name) }
     }.getOrDefault(false)
 
-    fun search(context: Context, query: String): List<Title> {
+    fun search(context: Context, query: String, draft: (List<Title>) -> Unit = {}): List<Title> {
         val languageConstraint = requestedLanguage(query)
         val aiMode = Settings.on(context, "ai_search")
         val llmAvailable = aiMode && Settings.get(context, "llm_endpoint").isNotBlank()
@@ -641,8 +660,12 @@ object Api {
 
         // Natural-language queries still use AI interpretation when configured.
         if (llmAvailable) {
-            val aiResults = runCatching { llmSearch(context, query) }.getOrNull()
-            aiResults?.filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
+            fun inLanguage(found: List<Title>) =
+                found.filter { languageConstraint == null || it.id < 0 || it.language == languageConstraint }
+            val aiResults = runCatching {
+                llmSearch(context, query) { early -> inLanguage(early).takeIf { it.isNotEmpty() }?.let(draft) }
+            }.getOrNull()
+            aiResults?.let(::inLanguage)
                 ?.takeIf { it.isNotEmpty() }?.let { return it }
         }
 
