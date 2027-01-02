@@ -181,9 +181,10 @@ object Library {
     }
 }
 
-/** Shared, descriptive watched-state menu for title and episode cards. */
+/** Shared, descriptive watched-status menu for titles, seasons and episodes. */
 fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: Int = -1, episodeName: String = "", changed: () -> Unit = {}) {
     val isEpisode = title.tv && season >= 0 && episode >= 0
+    val isSeason = title.tv && season >= 0 && episode < 0
     val showMarked = title.tv && Library.isMarkedWatched(context, title)
     val itemMarked = Library.isMarkedWatched(context, title, season, episode)
     val content = android.widget.LinearLayout(context).apply {
@@ -242,6 +243,22 @@ fun showWatchActions(context: Context, title: Title, season: Int = -1, episode: 
             addOption("Mark whole show as watched", "All episodes will be marked as watched") {
                 Library.markWatched(context, title)
             }
+        }
+    } else if (isSeason) {
+        addOption(
+            if (itemMarked) "Mark season as unwatched" else "Mark season as watched",
+            if (itemMarked) "Unmarks the season; episodes already over 70% remain watched."
+            else "Marks the season while keeping each episode's saved progress.",
+        ) {
+            if (itemMarked) Library.markUnwatched(context, title, season, -1)
+            else Library.markWatched(context, title, season, -1)
+        }
+        addOption(
+            if (showMarked) "Mark whole show as unwatched" else "Mark whole show as watched",
+            "Applies to every season and episode.",
+        ) {
+            if (showMarked) Library.markUnwatched(context, title)
+            else Library.markWatched(context, title)
         }
     } else if (title.tv) {
         addOption(if (showMarked) "Mark whole show as unwatched" else "Mark whole show as watched",
