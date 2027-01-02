@@ -63,7 +63,7 @@ async function complete(env, system, user, maxTokens) {
   throw lastError || new Error("No configured model provider succeeded");
 }
 
-async function cachedModel(action, query, candidates, ttlSeconds, work) {
+async function cachedModel(action, query, candidates, ttlSeconds, work, shouldCache = () => true) {
   const cache = globalThis.caches?.default;
   let keyRequest;
   if (cache) {
@@ -77,7 +77,7 @@ async function cachedModel(action, query, candidates, ttlSeconds, work) {
     } catch { keyRequest = null; }
   }
   const result = await work();
-  if (cache && keyRequest) {
+  if (cache && keyRequest && shouldCache(result)) {
     try {
       await cache.put(keyRequest, new Response(JSON.stringify(result), {
         headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
@@ -274,7 +274,15 @@ async function semanticSearch(env, query, language, limit) {
     seen.add(key);
     return true;
   }).slice(0, topK);
-  return { results, indexReady: true, multilingual: usedMultilingual };
+  return {
+    results,
+    indexReady: true,
+    multilingual: usedMultilingual,
+    // A one-index fallback is useful to the current request, but must not be
+    // cached as though it were a complete result from both configured indexes.
+    cacheable: (!env.VECTORIZE_MULTI || multiResult !== null) &&
+      (!env.VECTORIZE || englishResult !== null),
+  };
 }
 
 async function handle(request, env) {
@@ -317,8 +325,10 @@ async function handle(request, env) {
       // Embeddings and vector queries are deterministic for a given query and
       // language. Cache the merged result to avoid paying for repeat searches.
       const limit = Math.max(1, Math.min(50, Number(input.limit) || 40));
-      return reply(await cachedModel("semantic-v2-" + language + "-limit-" + limit, query, null, 3600,
-        () => semanticSearch(env, query, language, limit)));
+      const result = await cachedModel("semantic-v3-" + language + "-limit-" + limit, query, null, 3600,
+        () => semanticSearch(env, query, language, limit), value => value.cacheable !== false);
+      delete result.cacheable;
+      return reply(result);
     }
     if (action === "interpret") {
       let result, modelError;
