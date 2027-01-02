@@ -108,34 +108,42 @@ object Library {
     }
 
     fun isMarkedWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1): Boolean {
+        // Load persisted state once. In particular, a season-completion check can
+        // inspect dozens of episodes without reparsing SharedPreferences each time.
         val entries = read(context, "watched")
+        val history = read(context, "history")
+        val totals = runCatching {
+            JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
+                .optInt(season.toString(), 0)
+        }.getOrDefault(0)
+        return isMarkedWatched(entries, history, t, season, episode, totals)
+    }
+
+    private fun isMarkedWatched(
+        entries: List<JSONObject>, history: List<JSONObject>, t: Title,
+        season: Int, episode: Int, totals: Int,
+    ): Boolean {
         val exact = key(t, season, episode)
         val marker = entries.firstOrNull { watchKey(it) == exact }
-        // Explicit episode markers take precedence. A season-level unwatched marker
-        // remains in force until every known episode is subsequently watched again.
+        // Explicit markers take precedence over playback progress.
         if (marker != null) {
             val marked = marker.optBoolean("watched", true)
-            if (!marked && t.tv && season >= 0 && episode < 0) {
-                val totals = runCatching {
-                    JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
-                        .optInt(season.toString(), 0)
-                }.getOrDefault(0)
-                if (totals > 0 && (1..totals).all { isMarkedWatched(context, t, season, it) }) return true
-            }
+            if (!marked && t.tv && season >= 0 && episode < 0 && totals > 0 &&
+                (1..totals).all { isMarkedWatched(entries, history, t, season, it, totals) }) return true
             return marked
         }
         if (!t.tv) return false
         if (season >= 0 && episode >= 0) {
             val seasonMarker = entries.firstOrNull { watchKey(it) == key(t, season, -1) }
             if (seasonMarker != null) return seasonMarker.optBoolean("watched", true)
-            val progress = progress(context, t, season, episode)
-            if ((progress?.progress ?: 0f) >= 0.70f) return true
-        } else if (season >= 0) {
-            val totals = runCatching {
-                JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
-                    .optInt(season.toString(), 0)
-            }.getOrDefault(0)
-            if (totals > 0 && (1..totals).all { isMarkedWatched(context, t, season, it) }) return true
+            val progress = history.firstOrNull {
+                it.optInt("id") == t.id && it.optBoolean("tv") == t.tv &&
+                    it.optInt("season", -1) == season && it.optInt("episode", -1) == episode
+            }
+            if ((progress?.let { watched(it).progress } ?: 0f) >= 0.70f) return true
+        } else if (season >= 0 && totals > 0 &&
+            (1..totals).all { isMarkedWatched(entries, history, t, season, it, totals) }) {
+            return true
         }
         // A show-level marker covers all seasons/episodes unless an explicit override exists.
         val show = entries.firstOrNull { watchKey(it) == key(t, -1, -1) }
@@ -216,7 +224,9 @@ object Library {
         write(context, "history", (listOf(entry) + rest).take(200))
         // Crossing 70% automatically marks an episode watched without discarding
         // its playback position/duration, including after a manual season-unwatch.
-        if (w.title.tv && w.season >= 0 && w.episode >= 0 && w.progress >= 0.70f) {
+        if (w.progress >= 0.70f &&
+            (!w.title.tv || (w.season >= 0 && w.episode >= 0))) {
+            // Movies and episodes both override an earlier manual unwatched marker.
             val marker = json(w.title).put("season", w.season).put("episode", w.episode)
                 .put("watched", true)
             val markers = read(context, "watched").filterNot {
