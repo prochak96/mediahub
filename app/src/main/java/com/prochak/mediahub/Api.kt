@@ -541,6 +541,9 @@ object Api {
         }
         // ranking only tidies the order, so failing at it mustn't lose what was found
         if (rows.length() == 0) return pool.take(resultLimit)
+        // Tiny pools are already cheap to inspect and don't benefit from another
+        // model round-trip. Keep AI ranking for larger, genuinely ambiguous sets.
+        if (rows.length() <= 6) return pool.take(resultLimit)
         val ranked = runCatching {
             postJson("$endpoint/search", JSONObject()
                 .put("action", "rank").put("query", query).put("candidates", rows), token)
@@ -563,29 +566,37 @@ object Api {
     }
 
     /** Titles the model named, kept only if the catalogue has them. */
-    private fun suggestedTitles(context: Context, list: JSONArray?): List<Title> =
-        (0 until minOf(list?.length() ?: 0, 8)).mapNotNull { i ->
-            val wanted = list!!.optJSONObject(i) ?: return@mapNotNull null
-            val name = wanted.optString("title")
-            val year = wanted.optString("year").toIntOrNull()
-            val tv = wanted.optString("type") == "tv"
-            val found = runCatching {
-                try {
-                    tmdbSearch(context, name)
-                } catch (e: IOException) {
-                    if (Thread.currentThread().isInterrupted) throw e
-                    val type = if (tv) "series" else "movie"
-                    catalog(context, "/catalog/$type/top/search=${encode(name)}.json", tv, interactive = true)
-                }
-            }.getOrDefault(emptyList())
-            fun fits(t: Title) = t.tv == tv &&
-                (year == null || t.year.toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } == true)
-            // TMDB often files a film under its English name ("Like Stars on Earth" for
-            // Taare Zameen Par), so failing that, a top hit must list this name as another title.
-            found.firstOrNull { fits(it) && Cinemeta.same(it.name, name) }
-                ?: found.filter { year != null && it.id > 0 && fits(it) }.take(3)
-                    .firstOrNull { knownAs(context, it, name) }
+    private fun suggestedTitles(context: Context, list: JSONArray?): List<Title> {
+        val wanted = (0 until minOf(list?.length() ?: 0, 8)).mapNotNull { i ->
+            list!!.optJSONObject(i)?.let { item ->
+                val name = item.optString("title").trim()
+                if (name.isEmpty()) null else Triple(name, item.optString("year").toIntOrNull(), item.optString("type") == "tv")
+            }
         }
+        // Each suggested title is an independent catalogue lookup. Resolve them
+        // concurrently while preserving the model's original ordering.
+        val tasks = wanted.map { (name, year, tv) ->
+            searchFanoutPool.submit<Title?> {
+                val found = runCatching {
+                    try {
+                        tmdbSearch(context, name)
+                    } catch (e: IOException) {
+                        if (Thread.currentThread().isInterrupted) throw e
+                        val type = if (tv) "series" else "movie"
+                        catalog(context, "/catalog/$type/top/search=${encode(name)}.json", tv, interactive = true)
+                    }
+                }.getOrDefault(emptyList())
+                fun fits(t: Title) = t.tv == tv &&
+                    (year == null || t.year.toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } == true)
+                found.firstOrNull { fits(it) && Cinemeta.same(it.name, name) }
+                    ?: found.filter { year != null && it.id > 0 && fits(it) }.take(3)
+                        .firstOrNull { knownAs(context, it, name) }
+            }
+        }
+        return tasks.mapNotNull { task ->
+            runCatching { task.get(9, TimeUnit.SECONDS) }.getOrNull()
+        }
+    }
 
     private fun knownAs(context: Context, title: Title, name: String): Boolean = runCatching {
         val type = if (title.tv) "tv" else "movie"
