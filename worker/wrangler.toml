@@ -5,7 +5,7 @@ compatibility_date = "2026-12-31"
 [vars]
 LLM_PROVIDER = "groq"
 GROQ_MODEL = "openai/gpt-oss-120b"
-# ranks the results when the model above is over its limit
+# used when the model above is over its limit or gives no answer
 GROQ_BACKUP_MODEL = "openai/gpt-oss-20b"
 [observability.logs]
 enabled = true

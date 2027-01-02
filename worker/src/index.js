@@ -35,36 +35,49 @@ async function complete(env, system, user, maxTokens, backupModel) {
       ? [provider, { ...provider, model: backupModel }]
       : [provider]);
   if (!configured.length) throw new Error("Configure an OpenRouter key or a Groq key and model");
-  let lastError;
+  const failures = [];
   for (const provider of configured) {
-    try {
-      const response = await fetch(provider.url, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${provider.key}`,
-          "Content-Type": "application/json",
-          ...(provider.name === "openrouter" ? { "HTTP-Referer": "https://mediahub.local", "X-Title": "MediaHub" } : {}),
-        },
-        body: JSON.stringify({
-          model: provider.model,
-          temperature: 0.1,
-          max_tokens: maxTokens,
-          messages: [{ role: "system", content: system }, { role: "user", content: user }],
-        }),
-      });
-      if (!response.ok) {
-        lastError = new Error(`${provider.name} returned HTTP ${response.status}`);
-        continue;
+    const gptOss = provider.name === "groq" && provider.model.includes("gpt-oss");
+    // gpt-oss can spend the whole token allowance thinking and answer nothing.
+    // Then ask it once more, telling it to think less.
+    for (const effort of gptOss ? [null, "low"] : [null]) {
+      try {
+        const response = await fetch(provider.url, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${provider.key}`,
+            "Content-Type": "application/json",
+            ...(provider.name === "openrouter" ? { "HTTP-Referer": "https://mediahub.local", "X-Title": "MediaHub" } : {}),
+          },
+          body: JSON.stringify({
+            model: provider.model,
+            temperature: 0.1,
+            max_tokens: maxTokens,
+            ...(effort ? { reasoning_effort: effort } : {}),
+            messages: [{ role: "system", content: system }, { role: "user", content: user }],
+          }),
+        });
+        if (!response.ok) {
+          failures.push(`${provider.name} ${provider.model}: HTTP ${response.status}`);
+          break;
+        }
+        const choice = (await response.json()).choices?.[0];
+        const content = choice?.message?.content;
+        const empty = typeof content !== "string" || !content.trim();
+        // cut off part way counts the same: the JSON is unusable
+        if (empty || choice.finish_reason === "length") {
+          failures.push(`${provider.name} ${provider.model}: ${empty ? "Empty" : "Cut-off"} model response (${choice?.finish_reason || "no reason"})`);
+          continue;
+        }
+        return parseJson(content);
+      } catch (error) {
+        failures.push(`${provider.name} ${provider.model}: ${error.message}`);
+        break;
       }
-      const payload = await response.json();
-      const content = payload.choices?.[0]?.message?.content;
-      if (typeof content !== "string" || !content.trim()) throw new Error("Empty model response");
-      return parseJson(content);
-    } catch (error) {
-      lastError = error;
     }
   }
-  throw lastError || new Error("No configured model provider succeeded");
+  // every attempt is named, so the logs show which model failed and how
+  throw new Error(failures.join("; ") || "No configured model provider succeeded");
 }
 
 async function cachedModel(action, query, candidates, ttlSeconds, work, shouldCache = () => true) {
@@ -342,7 +355,7 @@ async function handle(request, env) {
       try {
       result = await cachedModel("interpret-v7", query, null, 3600, () => complete(env,
         "You convert natural-language movie and TV discovery requests into structured discovery plans. Return JSON only with keys titleQuery, personQuery, keywordQueries, year, mediaType, originalLanguage, suggestedTitles, searchMode. Interpret short, fragmentary searches as natural-language descriptions, not literal title searches. Resolve distinctive character, appearance, costume, disguise, impersonation, heist, relationship, event, or plot clues to the exact released work when confident, even if the clue is not a TMDB keyword. Treat named actors and creators plus distinctive actions, roles, scenes, or plot events as strong identifying evidence. Prefer the actual work containing the described event over works that merely share a broad theme. Extract every important part of the query and use it to identify likely real, released titles; do not overfit to one keyword or return generic thematic lookalikes. searchMode should be specific for a narrow identifying description, a distinctive plot/character/appearance clue, or a highly constrained request; use broad for general recommendations, genres, moods, eras, or open-ended discovery. suggestedTitles is a list of up to 8 objects with title (string), year (string), and type (movie or tv): real, released works you are confident match the whole request, best first, using their English release title. Use an empty list when unsure. keywordQueries must contain 3 to 6 short, distinct, independently searchable plot/setting/theme concepts, not merely TMDB genre tags. For plot descriptions, extract the relationship and event in several forms. Example: \"movies where a wife is accused of murdering her husband\" should yield concepts such as \"wife accused of murder\", \"husband murder\", \"wrongful murder accusation\", and \"marital murder mystery\". For \"psychological thriller set on an island\", use concepts such as \"island setting\", \"psychological thriller\", and \"isolation\". Use an empty array only when no useful concept exists. Also return keywordQuery as the single best concept for backward compatibility. originalLanguage must be a two-letter ISO 639-1 code only when the user explicitly requires a language or an unambiguous film industry (Bollywood means Hindi, hi); otherwise empty. Use empty strings for unknown values. titleQuery should be a useful literal title search or empty if this is not a title lookup. personQuery should contain a named actor/director only when clearly stated. year must be a four-digit year only when explicitly requested. mediaType is movie, tv, or both. Never invent a title or person; leave out any suggestion you are not sure exists. Treat language and industry requests as hard constraints, not preferences.",
-        query, 1500));
+        query, 1500, env.GROQ_BACKUP_MODEL));
       } catch (error) {
         modelError = error; // Wikipedia may still name the title
         result = { searchMode: "specific" };
