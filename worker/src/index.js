@@ -314,7 +314,7 @@ async function handle(request, env) {
     if (action === "interpret") {
       let result, modelError;
       // Start Wikipedia alongside interpretation so the two upstream calls overlap.
-      const wikipediaPromise = query.trim().split(/\s+/).length >= 3
+      const wikipediaPromise = query.trim().length >= 3
         ? wikipediaTitles(query) : Promise.resolve([]);
       try {
       result = await cachedModel("interpret-v5", query, null, 3600, () => complete(env,
@@ -332,7 +332,8 @@ async function handle(request, env) {
           type: item.type === "tv" ? "tv" : "movie",
         }));
       // Asked on every descriptive search: the model can't be trusted to say which ones need it.
-      const fromWikipedia = await wikipediaPromise;
+      const fromWikipedia = (query.trim().split(/\s+/).length >= 3 || !fromModel.length)
+        ? await wikipediaPromise : [];
       // Shows in the Worker logs why a search came back with nothing.
       console.log(JSON.stringify({
         event: "interpret", query, searchMode: result.searchMode || "",
