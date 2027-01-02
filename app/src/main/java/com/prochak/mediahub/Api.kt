@@ -397,17 +397,6 @@ object Api {
         if (!endpoint.startsWith("https://")) return null
         val token = Settings.get(context, "llm_access_token")
         // A failed step is no reason to give up: plot matching may still work without it.
-        // Semantic retrieval does not depend on the interpretation plan. Start it
-        // immediately so its network/model latency overlaps interpretation and TMDB work.
-        val semanticFuture = searchAiPool.submit<JSONObject?> {
-            runCatching {
-                postJson("$endpoint/search", JSONObject()
-                    .put("action", "semantic")
-                    .put("query", query)
-                    .put("originalLanguage", requestedLanguage(query) ?: "")
-                    .put("limit", 50), token)
-            }.getOrNull()
-        }
         val interpreted = runCatching {
             postJson("$endpoint/search", JSONObject()
                 .put("action", "interpret").put("query", query), token)
@@ -435,6 +424,17 @@ object Api {
         val interpretedLanguage = plan.optString("originalLanguage").lowercase()
             .takeIf { Regex("^[a-z]{2}$").matches(it) }
         val languageConstraint = requestedLanguage(query) ?: interpretedLanguage
+        // Start semantic retrieval as soon as interpretation reveals any inferred
+        // language constraint. It now overlaps suggested-title and TMDB retrieval.
+        val semanticFuture = searchAiPool.submit<JSONObject?> {
+            runCatching {
+                postJson("$endpoint/search", JSONObject()
+                    .put("action", "semantic")
+                    .put("query", query)
+                    .put("originalLanguage", languageConstraint ?: "")
+                    .put("limit", 50), token)
+            }.getOrNull()
+        }
         val mediaType = plan.optString("mediaType").takeIf { it == "movie" || it == "tv" }
         val suggested = suggestedTitles(context, plan.optJSONArray("suggestedTitles"))
             .filter { (mediaType == null || (if (it.tv) "tv" else "movie") == mediaType) &&
