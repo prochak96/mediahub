@@ -21,7 +21,7 @@ data class Watched(
     val position: Long, val duration: Long,
 ) {
     val progress: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val finished: Boolean get() = progress > 0.92f
+    val finished: Boolean get() = progress >= 0.70f
     val started: Boolean get() = position > 60_000 && !finished
 }
 
@@ -98,16 +98,42 @@ object Library {
     fun progress(context: Context, t: Title, season: Int, episode: Int): Watched? = history(context)
         .firstOrNull { it.title.tv == t.tv && it.title.id == t.id && it.season == season && it.episode == episode }
 
+    /** Persisted season episode counts let completion be derived even after restart. */
+    fun setSeasonTotals(context: Context, t: Title, seasons: List<Season>) {
+        if (!t.tv) return
+        val totals = JSONObject()
+        seasons.filter { it.number > 0 && it.episodes > 0 }
+            .forEach { totals.put(it.number.toString(), it.episodes) }
+        prefs(context).edit().putString("season_totals:${t.id}", totals.toString()).apply()
+    }
+
     fun isMarkedWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1): Boolean {
         val entries = read(context, "watched")
         val exact = key(t, season, episode)
-        if (entries.any { watchKey(it) == exact }) return true
-        // A show-level marker also marks every episode as watched.
-        return t.tv && season >= 0 && entries.any { watchKey(it) == key(t, -1, -1) }
+        val marker = entries.firstOrNull { watchKey(it) == exact }
+        // An explicit unwatched marker takes precedence over inherited show/season state.
+        if (marker != null) return marker.optBoolean("watched", true)
+        if (!t.tv) return false
+        if (season >= 0 && episode >= 0) {
+            val progress = progress(context, t, season, episode)
+            if ((progress?.progress ?: 0f) >= 0.70f) return true
+            val seasonMarker = entries.firstOrNull { watchKey(it) == key(t, season, -1) }
+            if (seasonMarker != null) return seasonMarker.optBoolean("watched", true)
+        } else if (season >= 0) {
+            val totals = runCatching {
+                JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
+                    .optInt(season.toString(), 0)
+            }.getOrDefault(0)
+            if (totals > 0 && (1..totals).all { isMarkedWatched(context, t, season, it) }) return true
+        }
+        // A show-level marker covers all seasons/episodes unless an explicit override exists.
+        val show = entries.firstOrNull { watchKey(it) == key(t, -1, -1) }
+        return show?.optBoolean("watched", true) == true
     }
 
     fun markWatched(context: Context, t: Title, season: Int = -1, episode: Int = -1, name: String = "") {
-        val entry = json(t).put("season", season).put("episode", episode).put("episodeName", name)
+        val entry = json(t).put("season", season).put("episode", episode)
+            .put("episodeName", name).put("watched", true)
         val showLevel = t.tv && season < 0 && episode < 0
         val watched = read(context, "watched")
             .filterNot {
@@ -122,19 +148,21 @@ object Library {
 
     fun markUnwatched(context: Context, t: Title, season: Int = -1, episode: Int = -1) {
         val showLevel = t.tv && season < 0 && episode < 0
-        write(context, "watched", read(context, "watched").filterNot {
-            if (showLevel) same(it, t)
-            else watchKey(it) == key(t, season, episode) || watchKey(it) == key(t, -1, -1)
-        })
-        write(context, "history", read(context, "history").filterNot {
+        val rest = read(context, "watched").filterNot {
             if (showLevel) same(it, t) else watchKey(it) == key(t, season, episode)
+        }
+        val override = json(t).put("season", season).put("episode", episode).put("watched", false)
+        write(context, "watched", listOf(override) + rest)
+        write(context, "history", read(context, "history").filterNot {
+            if (showLevel) same(it, t)
+            else watchKey(it) == key(t, season, episode)
         })
     }
 
     fun save(context: Context, w: Watched) {
         val k = key(w.title, w.season, w.episode)
-        if (isMarkedWatched(context, w.title, w.season, w.episode)) return
         clearDismissals(context, w.title)
+        // Keep the exact position/duration even after the 70% watched threshold is crossed.
         val entry = json(w.title).put("season", w.season).put("episode", w.episode)
             .put("episodeName", w.episodeName).put("position", w.position).put("duration", w.duration)
         val rest = read(context, "history").filterNot { watchKey(it) == k }
