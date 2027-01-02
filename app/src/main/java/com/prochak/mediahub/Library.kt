@@ -111,8 +111,19 @@ object Library {
         val entries = read(context, "watched")
         val exact = key(t, season, episode)
         val marker = entries.firstOrNull { watchKey(it) == exact }
-        // An explicit unwatched marker takes precedence over inherited show/season state.
-        if (marker != null) return marker.optBoolean("watched", true)
+        // Explicit episode markers take precedence. A season-level unwatched marker
+        // remains in force until every known episode is subsequently watched again.
+        if (marker != null) {
+            val marked = marker.optBoolean("watched", true)
+            if (!marked && t.tv && season >= 0 && episode < 0) {
+                val totals = runCatching {
+                    JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
+                        .optInt(season.toString(), 0)
+                }.getOrDefault(0)
+                if (totals > 0 && (1..totals).all { isMarkedWatched(context, t, season, it) }) return true
+            }
+            return marked
+        }
         if (!t.tv) return false
         if (season >= 0 && episode >= 0) {
             val seasonMarker = entries.firstOrNull { watchKey(it) == key(t, season, -1) }
