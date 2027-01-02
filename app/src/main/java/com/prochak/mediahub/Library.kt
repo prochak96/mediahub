@@ -203,6 +203,16 @@ object Library {
             .put("episodeName", w.episodeName).put("position", w.position).put("duration", w.duration)
         val rest = read(context, "history").filterNot { watchKey(it) == k }
         write(context, "history", (listOf(entry) + rest).take(200))
+        // Crossing 70% automatically marks an episode watched without discarding
+        // its playback position/duration, including after a manual season-unwatch.
+        if (w.title.tv && w.season >= 0 && w.episode >= 0 && w.progress >= 0.70f) {
+            val marker = json(w.title).put("season", w.season).put("episode", w.episode)
+                .put("watched", true)
+            val markers = read(context, "watched").filterNot {
+                watchKey(it) == k
+            }
+            write(context, "watched", listOf(marker) + markers)
+        }
     }
 
     fun forget(context: Context, t: Title) {
