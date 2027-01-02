@@ -242,6 +242,9 @@ async function semanticSearch(env, query, language, limit) {
         })
       : Promise.resolve(null),
   ]);
+  if (multiResult === null && englishResult === null) {
+    throw new Error("Both semantic indexes failed; no search results are available");
+  }
   const multilingualMatches = multiResult?.matches || [];
   const englishMatches = englishResult?.matches || [];
   const usedMultilingual = multilingualMatches.length > 0;
@@ -277,10 +280,12 @@ async function semanticSearch(env, query, language, limit) {
 async function handle(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return reply({ error: "POST required" }, 405);
-  const length = Number(request.headers.get("Content-Length") || 0);
-  if (length > 48_000) return reply({ error: "Request too large" }, 413);
+  // Content-Length is optional and may be inaccurate. Enforce the limit on
+  // the actual bytes received, including chunked requests.
+  const body = await request.arrayBuffer();
+  if (body.byteLength > 48_000) return reply({ error: "Request too large" }, 413);
   let input;
-  try { input = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
+  try { input = JSON.parse(new TextDecoder().decode(body)); } catch { return reply({ error: "Invalid JSON" }, 400); }
   const action = input.action;
   const adminAction = action === "index" || action === "index-multilingual" || action === "stats";
   const requiredToken = adminAction ? env.INDEX_TOKEN : env.APP_TOKEN;
@@ -311,8 +316,9 @@ async function handle(request, env) {
         ? String(input.originalLanguage).toLowerCase() : "";
       // Embeddings and vector queries are deterministic for a given query and
       // language. Cache the merged result to avoid paying for repeat searches.
-      return reply(await cachedModel("semantic-v1-" + language, query, null, 3600,
-        () => semanticSearch(env, query, language, input.limit)));
+      const limit = Math.max(1, Math.min(50, Number(input.limit) || 40));
+      return reply(await cachedModel("semantic-v2-" + language + "-limit-" + limit, query, null, 3600,
+        () => semanticSearch(env, query, language, limit)));
     }
     if (action === "interpret") {
       let result, modelError;
