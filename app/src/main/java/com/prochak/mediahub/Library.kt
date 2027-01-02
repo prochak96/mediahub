@@ -115,10 +115,10 @@ object Library {
         if (marker != null) return marker.optBoolean("watched", true)
         if (!t.tv) return false
         if (season >= 0 && episode >= 0) {
-            val progress = progress(context, t, season, episode)
-            if ((progress?.progress ?: 0f) >= 0.70f) return true
             val seasonMarker = entries.firstOrNull { watchKey(it) == key(t, season, -1) }
             if (seasonMarker != null) return seasonMarker.optBoolean("watched", true)
+            val progress = progress(context, t, season, episode)
+            if ((progress?.progress ?: 0f) >= 0.70f) return true
         } else if (season >= 0) {
             val totals = runCatching {
                 JSONObject(prefs(context).getString("season_totals:${t.id}", "{}"))
