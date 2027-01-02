@@ -54,7 +54,9 @@ object Api {
     )
     private val tmdbPool = metadataPool()
     private val cinePool = metadataPool()
-    private val searchTmdbPool = metadataPool(4)
+    private val searchTmdbPool = metadataPool(6)
+    private val searchFanoutPool = Executors.newFixedThreadPool(6)
+    private val searchAiPool = Executors.newFixedThreadPool(2)
     private val searchCinePool = metadataPool(4)
     // Do not queue interactive searches behind shelves, ratings or stream requests.
     // Keep only the newest pending query if both search workers are occupied.
@@ -395,6 +397,17 @@ object Api {
         if (!endpoint.startsWith("https://")) return null
         val token = Settings.get(context, "llm_access_token")
         // A failed step is no reason to give up: plot matching may still work without it.
+        // Semantic retrieval does not depend on the interpretation plan. Start it
+        // immediately so its network/model latency overlaps interpretation and TMDB work.
+        val semanticFuture = searchAiPool.submit<JSONObject?> {
+            runCatching {
+                postJson("$endpoint/search", JSONObject()
+                    .put("action", "semantic")
+                    .put("query", query)
+                    .put("originalLanguage", requestedLanguage(query) ?: "")
+                    .put("limit", 50), token)
+            }.getOrNull()
+        }
         val interpreted = runCatching {
             postJson("$endpoint/search", JSONObject()
                 .put("action", "interpret").put("query", query), token)
@@ -445,50 +458,55 @@ object Api {
             })
         }
         val discoverTypes = mediaType?.let(::listOf) ?: listOf("movie", "tv")
-        if (personQuery.isNotBlank() && candidates.size < 80) {
-            val people = runCatching {
-                objects(tmdb(context, "/search/person?include_adult=false&query=${encode(personQuery)}", interactive = true)
-                    .optJSONArray("results")).take(3)
-            }.getOrDefault(emptyList())
-            for (person in people) {
-                val id = person.optInt("id")
-                if (id <= 0) continue
-                for (type in discoverTypes) {
-                    runCatching {
-                        add(searchTitles(tmdb(context,
-                            "/discover/$type?include_adult=false&with_people=$id$languageParams&sort_by=popularity.desc",
-                            interactive = true), type))
+        // Independent person and keyword lookups run concurrently. Keep a modest
+        // fan-out (four concepts plus one person lookup) to avoid hammering TMDB.
+        val retrievalTasks = mutableListOf<java.util.concurrent.Future<List<Title>>>()
+        if (personQuery.isNotBlank()) {
+            retrievalTasks += searchFanoutPool.submit<List<Title>> {
+                val found = mutableListOf<Title>()
+                val people = runCatching {
+                    objects(tmdb(context, "/search/person?include_adult=false&query=${encode(personQuery)}", interactive = true)
+                        .optJSONArray("results")).take(3)
+                }.getOrDefault(emptyList())
+                for (person in people) {
+                    val id = person.optInt("id")
+                    if (id <= 0) continue
+                    for (type in discoverTypes) {
+                        runCatching {
+                            found += searchTitles(tmdb(context,
+                                "/discover/$type?include_adult=false&with_people=$id$languageParams&sort_by=popularity.desc",
+                                interactive = true), type)
+                        }
                     }
                 }
+                found
             }
         }
-        // Search each concept separately: TMDB keyword search is literal and a
-        // compound natural-language phrase often has no matching keyword entry.
-        for (concept in keywordQueries) {
-            if (candidates.size >= 80) break
-            val keywords = runCatching {
-                objects(tmdb(context, "/search/keyword?query=${encode(concept)}", interactive = true)
-                    .optJSONArray("results")).take(8)
-            }.getOrDefault(emptyList())
-            val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
-            if (ids.isNotEmpty()) for (type in discoverTypes) {
-                if (candidates.size >= 80) break
-                runCatching {
-                    add(searchTitles(tmdb(context,
-                        "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}$languageParams&sort_by=popularity.desc",
-                        interactive = true), type))
+        for (concept in keywordQueries.take(4)) {
+            retrievalTasks += searchFanoutPool.submit<List<Title>> {
+                val found = mutableListOf<Title>()
+                val keywords = runCatching {
+                    objects(tmdb(context, "/search/keyword?query=${encode(concept)}", interactive = true)
+                        .optJSONArray("results")).take(8)
+                }.getOrDefault(emptyList())
+                val ids = keywords.map { it.optInt("id") }.filter { it > 0 }
+                if (ids.isNotEmpty()) for (type in discoverTypes) {
+                    runCatching {
+                        found += searchTitles(tmdb(context,
+                            "/discover/$type?include_adult=false&with_keywords=${ids.joinToString("|")}$languageParams&sort_by=popularity.desc",
+                            interactive = true), type)
+                    }
                 }
+                found
             }
         }
-        // Semantic plot retrieval searches indexed TMDB overviews, not only TMDB tags.
-        // It is optional: an unpopulated/missing Vectorize index must not break normal search.
-        val semantic = runCatching {
-            postJson("$endpoint/search", JSONObject()
-                .put("action", "semantic")
-                .put("query", query)
-                .put("originalLanguage", languageConstraint ?: "")
-                .put("limit", if (specificSearch) 30 else 50), token)
-        }.getOrNull()
+        retrievalTasks.forEach { task ->
+            val found = runCatching { task.get(12, TimeUnit.SECONDS) }.getOrDefault(emptyList())
+            add(found)
+        }
+        // Semantic plot retrieval was started alongside interpretation above.
+        // It remains optional: failure of this source must not break title search.
+        val semantic = runCatching { semanticFuture.get(27, TimeUnit.SECONDS) }.getOrNull()
         objects(semantic?.optJSONArray("results")).forEach { item ->
             val id = item.optInt("id")
             val type = item.optString("type")
