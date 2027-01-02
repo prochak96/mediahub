@@ -156,6 +156,7 @@ class DetailsActivity : Activity() {
                 return@load
             }
             seasons = all
+            Library.setSeasonTotals(this, title, all)
             target = next
             play.text = next?.let {
                 val verb = if (last != null && !last.finished && last.started) "Resume" else "Play"
