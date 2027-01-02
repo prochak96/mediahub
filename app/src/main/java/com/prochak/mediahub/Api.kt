@@ -541,9 +541,6 @@ object Api {
         }
         // ranking only tidies the order, so failing at it mustn't lose what was found
         if (rows.length() == 0) return pool.take(resultLimit)
-        // Tiny pools are already cheap to inspect and don't benefit from another
-        // model round-trip. Keep AI ranking for larger, genuinely ambiguous sets.
-        if (rows.length() <= 6) return pool.take(resultLimit)
         val ranked = runCatching {
             postJson("$endpoint/search", JSONObject()
                 .put("action", "rank").put("query", query).put("candidates", rows), token)
