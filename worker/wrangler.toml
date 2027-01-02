@@ -5,8 +5,8 @@ compatibility_date = "2026-12-31"
 [vars]
 LLM_PROVIDER = "groq"
 GROQ_MODEL = "openai/gpt-oss-120b"
-# lighter model for reading the query; remove this line to use GROQ_MODEL for it too
-GROQ_INTERPRET_MODEL = "openai/gpt-oss-20b"
+# ranks the results when the model above is over its limit
+GROQ_BACKUP_MODEL = "openai/gpt-oss-20b"
 [observability.logs]
 enabled = true
 invocation_logs = true

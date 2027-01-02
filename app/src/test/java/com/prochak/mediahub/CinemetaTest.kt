@@ -157,33 +157,6 @@ class CinemetaTest {
         Settings.set(app, "llm_endpoint", "")
     }
 
-    /** Finds are handed over before ranking, then returned again in ranked order. */
-    @Test fun candidatesShowBeforeRanking() {
-        Settings.set(app, "llm_endpoint", "https://worker.test")
-        var early = emptyList<String>()
-        var ranked = false
-        Api.fake = { url ->
-            when {
-                url.endsWith("#interpret") -> """{"searchMode":"broad"}"""
-                url.endsWith("#semantic") -> """{"results":[
-                    {"id":11,"type":"movie","title":"First Find","language":"en"},
-                    {"id":12,"type":"movie","title":"Second Find","language":"en"}]}"""
-                url.endsWith("#rank") -> {
-                    ranked = true
-                    """{"ranked":[{"id":12,"type":"movie"},{"id":11,"type":"movie"}]}"""
-                }
-                else -> reply(url)
-            }
-        }
-        val found = Api.search(app, "a story about something lost") { titles ->
-            assertFalse(ranked)
-            early = titles.map { it.name }
-        }
-        assertEquals(listOf("First Find", "Second Find"), early.take(2))
-        assertEquals(listOf("Second Find", "First Find"), found.map { it.name }.take(2))
-        Settings.set(app, "llm_endpoint", "")
-    }
-
     @Test fun titleSearchIgnoresOptionalArticlesAndMatchesNumberWordsAndSequels() {
         Settings.set(app, "ai_search", "false")
         Api.fake = { url ->
